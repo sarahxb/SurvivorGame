@@ -103,7 +103,8 @@ class Enemy:
         dx, dy = px - ex, py - ey
         dist = math.hypot(dx, dy) or 1.0
 
-        detect = self.DETECT_RANGE * (0.72 + 0.55 * max(0.0, min(1.0, danger)))
+        d_clamp = max(0.0, min(1.0, danger))
+        detect = self.DETECT_RANGE * (0.38 + 0.62 * d_clamp)
         if gunshot_ttl > 0 and gunshot_world is not None:
             gsx, gsy = gunshot_world
             if math.hypot(ex - gsx, ey - gsy) < 520.0:
@@ -115,19 +116,22 @@ class Enemy:
             self._wander_timer -= dt
             if self._wander_timer <= 0 or (self._wander_target - pygame.math.Vector2(ex, ey)).length() < 24:
                 self._wander_timer = random.uniform(0.8, 2.2)
-                # Bias wander target toward player so off-screen zombies drift into play
                 jitter = pygame.math.Vector2(random.uniform(-140, 140), random.uniform(-140, 140))
-                toward = pygame.math.Vector2(px - ex, py - ey)
-                if toward.length_squared() > 1:
-                    toward = toward.normalize() * random.uniform(80, 220)
-                self._wander_target = pygame.math.Vector2(ex, ey) + toward * 0.55 + jitter
+                if d_clamp >= 0.22:
+                    # Drift toward player only away from the safe / low-threat band.
+                    toward = pygame.math.Vector2(px - ex, py - ey)
+                    if toward.length_squared() > 1:
+                        toward = toward.normalize() * random.uniform(80, 220)
+                    self._wander_target = pygame.math.Vector2(ex, ey) + toward * 0.55 + jitter
+                else:
+                    self._wander_target = pygame.math.Vector2(ex, ey) + jitter
             wx, wy = self._wander_target.x - ex, self._wander_target.y - ey
             wlen = math.hypot(wx, wy) or 1.0
             desired = pygame.math.Vector2(wx / wlen, wy / wlen) * self.WANDER_SPEED_MUL
 
         desired = self._steer_avoid(desired, tile_map)
 
-        agg = 0.88 + 0.32 * max(0.0, min(1.0, danger))
+        agg = 0.82 + 0.28 * d_clamp
         vel = desired * self.speed * agg * dt
         vel += self._knockback * dt
         self._knockback *= max(0.0, 1.0 - 7.0 * dt)

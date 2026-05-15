@@ -1,37 +1,38 @@
 {
   "version": 2,
-  "world_seed": 228266077,
-  "scene": "world",
-  "player_x": 3090.0,
-  "player_y": 4128.0,
-  "world_player_x": 3090.0,
-  "world_player_y": 4128.0,
-  "chamber_player_x": 772.0,
-  "chamber_player_y": 661.0,
-  "health": 100,
+  "world_seed": 68430746,
+  "scene": "chamber",
+  "player_x": 368.0,
+  "player_y": 422.0,
+  "world_player_x": 4151.0,
+  "world_player_y": 5574.0,
+  "chamber_player_x": 368.0,
+  "chamber_player_y": 422.0,
+  "health": 79,
   "weapon_index": 0,
   "ammo": {
-    "pistol": 0,
+    "pistol": 18,
     "shotgun": 0,
     "smg": 0,
     "rifle": 0,
     "sniper": 0
   },
   "owned_weapon_ids": [
+    "pistol",
     "knife"
   ],
   "backpack": [
     [
-      "ammo_pistol",
-      15
-    ],
-    [
       "food",
-      1
+      2
     ],
     [
-      "ammo_smg",
-      24
+      "water",
+      2
+    ],
+    [
+      "medkit",
+      1
     ],
     [],
     [],
@@ -108,35 +109,12 @@
     "water_filter": 0,
     "radio": 0
   },
-  "hunger": 93.70414999998995,
-  "thirst": 91.98710000001046,
-  "explored_time": 57.23500000000109,
-  "world_time_total": 57.23500000000109,
-  "loot_respawn_queue": [
-    {
-      "ax": 4885,
-      "ay": 4777,
-      "zk": "car",
-      "ft": 7280.848484014181
-    },
-    {
-      "ax": 3664,
-      "ay": 4592,
-      "zk": "store",
-      "ft": 11688.587129813865
-    },
-    {
-      "ax": 3310,
-      "ay": 4377,
-      "zk": "police",
-      "ft": 11378.391916045697
-    }
-  ],
-  "runs_completed": 0,
-  "deaths": 1,
-  "last_death_summary": {
-    "weapons": [],
-    "ammo": 32,
-    "items": 6
-  }
+  "hunger": 86.65972000000757,
+  "thirst": 85.14237999998223,
+  "explored_time": 50.578000000002625,
+  "world_time_total": 50.557000000002624,
+  "loot_respawn_queue": [],
+  "runs_completed": 2,
+  "deaths": 0,
+  "last_death_summary": {}
 }

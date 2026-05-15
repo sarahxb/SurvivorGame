@@ -15,7 +15,17 @@ if TYPE_CHECKING:
 
 
 class Bullet:
-    __slots__ = ("rect", "vx", "vy", "damage", "alive", "_trail_timer", "trail_interval", "_sprite")
+    __slots__ = (
+        "rect",
+        "vx",
+        "vy",
+        "damage",
+        "alive",
+        "_trail_timer",
+        "trail_interval",
+        "_sprite",
+        "weapon_id",
+    )
 
     SIZE = 8
 
@@ -28,6 +38,7 @@ class Bullet:
         speed: float = 760.0,
         trail_interval: float = 0.022,
         atlas: Optional["SpriteAtlas"] = None,
+        weapon_id: Optional[str] = None,
     ) -> None:
         half = self.SIZE // 2
         self.rect = pygame.Rect(int(x - half), int(y - half), self.SIZE, self.SIZE)
@@ -38,6 +49,7 @@ class Bullet:
         self._trail_timer = 0.0
         self.trail_interval = trail_interval
         self._sprite = atlas.bullet if atlas else None
+        self.weapon_id = weapon_id or ""
 
     def update(self, dt: float, tile_map: "TileMap") -> None:
         if not self.alive:

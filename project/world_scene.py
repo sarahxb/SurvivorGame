@@ -21,12 +21,7 @@ from collision import clamp_rect_to_bounds, rects_overlap
 from enemy import Enemy, ZombieState, random_zombie_type_for_danger
 from inventory import Inventory, ItemId
 from lighting_overlay import LightingOverlay
-from loot_system import (
-    LootPickup,
-    LootRespawnQueue,
-    build_zones_from_world,
-    spawn_initial_loot,
-)
+from loot_system import LootPickup, LootRespawnQueue
 from map import FLOOR_CRACKED, FLOOR_GRASS
 from particles import ParticleSystem
 from player import Player
@@ -50,17 +45,30 @@ from weapons import (
     WEAPON_ID_TO_AMMO_ITEM,
     weapons_for_ids,
 )
-from world_gen import generate_survival_world
 from world_manager import danger_from_chamber
+from world_runtime_cache import WorldRuntimeData, clone_loot_template
 
 if TYPE_CHECKING:
     from asset_manager import AssetManager
+    from sprite_atlas import SpriteAtlas
 
 
 SCREEN_W = 1280
 SCREEN_H = 720
 TITLE = "Survival Extraction (Pygame)"
 TARGET_FPS = 120
+
+# Open-world ambient (streaming via mixer.music; not in AssetManager SOUND_EXTS).
+_SURFACE_MAP_AMBIENT_MP3 = (
+    "sounds/723160__newlocknew__ambdsgn_zombieunderground-parkingventilationrumble.mp3"
+)
+
+# Combat SFX (assets/sounds/…)
+_GUNSHOT_NOVA_WAV = (
+    "sounds/608797__novasoundtechnology__nova-cartoon-gunshot-heavy-noise-reduction-"
+    "shot-gun-shooting-nova-sound.wav"
+)
+_KNIFE_HIT_FILE_PREFIX = "573299__samuel"
 
 SHAKE_SHOOT_MAG = 4.0
 SHAKE_SHOOT_DUR = 0.07
@@ -69,6 +77,14 @@ SHAKE_KILL_DUR = 0.14
 
 # World → chamber overlap test (must match spawn offset logic below).
 SURFACE_DOOR_ENTER_INFLATE = (22, 34)
+
+# Zombie population scales with local threat (HUD %); spawns in a ring around the player.
+ZOMBIE_NEAR_RADIUS = 1180
+ZOMBIE_SPAWN_MIN_DIST = 240
+ZOMBIE_SPAWN_MAX_DIST_BASE = 620
+ZOMBIE_SPAWN_MAX_DIST_FAR = 1050
+CHAMBER_SAFE_RADIUS = 520
+CHAMBER_EXIT_SPAWN_GRACE_S = 18.0
 
 
 @dataclass
@@ -95,6 +111,8 @@ class WorldScene:
         font_small: pygame.font.Font,
         assets: Optional["AssetManager"] = None,
         toggle_fullscreen: Optional[Callable[[], None]] = None,
+        world_data: Optional[WorldRuntimeData] = None,
+        atlas: Optional["SpriteAtlas"] = None,
     ) -> None:
         self._screen_h = screen_holder
         self._toggle_fullscreen = toggle_fullscreen
@@ -109,18 +127,21 @@ class WorldScene:
         self.base_dir = project_dir
         self.assets_dir = os.path.join(project_dir, "assets")
 
-        self.atlas = SpriteAtlas(self.assets_dir, tile_size=32, assets=assets)
-        (
-            self.tile_map,
-            self.chamber_center,
-            self.entrance_trigger,
-            loot_interiors,
-            car_centers,
-            reachable_mask,
-        ) = generate_survival_world(self.atlas, seed=save.world_seed or 1)
-        self._loot_interiors = loot_interiors
-        self._car_centers = car_centers
-        self._reachable_mask = reachable_mask
+        self.atlas = atlas or SpriteAtlas(self.assets_dir, tile_size=32, assets=assets)
+        if world_data is None:
+            from world_runtime_cache import get_world_runtime
+
+            world_data = get_world_runtime(
+                self.atlas,
+                int(save.world_seed or 1),
+                workbench_tier_bonus_steps(save.chamber_upgrades),
+            )
+        self.tile_map = world_data.tile_map
+        self.chamber_center = world_data.chamber_center
+        self.entrance_trigger = world_data.entrance_trigger
+        self._loot_interiors = world_data.loot_interiors
+        self._car_centers = world_data.car_centers
+        self._reachable_mask = world_data.reachable_mask
         self._chunk_cache = TileChunkCache(self.tile_map, self.atlas)
         wpx, wpy = float(save.world_player_x), float(save.world_player_y)
         self._must_clear_door_zone = wpx < 0 or wpy < 0
@@ -166,39 +187,11 @@ class WorldScene:
         )
         self.survival = SurvivalState(hunger=save.hunger, thirst=save.thirst)
 
-        # --- Loot / supplies (tier + zone aware) -----------------------------------
-        loot_rng = random.Random(save.world_seed + 901)
-        pw, ph = self.tile_map.pixel_width, self.tile_map.pixel_height
-        # Collision data shared by spawner + respawn queue. Wall rects come
-        # from the tile_map (cached); object_block_rects covers crates, cars,
-        # barriers — anything with `blocks=True`.
-        self._wall_rects_cache: List[pygame.Rect] = list(self.tile_map.get_wall_rects())
-        self._object_block_rects: List[pygame.Rect] = [
-            o.rect for o in self.tile_map.objects if o.blocks
-        ]
-        self._loot_zones = build_zones_from_world(
-            loot_rng,
-            pw,
-            ph,
-            self.chamber_center,
-            car_positions=self._car_centers,
-            building_interiors=self._loot_interiors,
-        )
+        self._wall_rects_cache = world_data.wall_rects_cache
+        self._object_block_rects = world_data.object_block_rects
+        self._loot_zones = world_data.loot_zones
         self._workbench_tier_bonus = workbench_tier_bonus_steps(save.chamber_upgrades)
-        loot_n = int(78 + (pw * ph) / 260_000)
-        self.loot: List[LootPickup] = spawn_initial_loot(
-            loot_rng,
-            pw,
-            ph,
-            self.chamber_center,
-            self._loot_zones,
-            count=loot_n,
-            wall_rects_hint=self._wall_rects_cache,
-            reachable_mask=self._reachable_mask,
-            tile_size=self.tile_map.tile_size,
-            object_block_rects=self._object_block_rects,
-            workbench_tier_bonus=self._workbench_tier_bonus,
-        )
+        self.loot = clone_loot_template(world_data.loot_template)
         # Independent RNG so respawn timing isn't tied to map seed.
         self._respawn_rng = random.Random()
         self.respawn_queue = LootRespawnQueue.from_list(save.loot_respawn_queue)
@@ -215,6 +208,9 @@ class WorldScene:
         self._entrance_dwell = 0.0
         # Short settle after spawning at the south door; not needed when resuming mid-map.
         self._entrance_grace = 0.28 if self._must_clear_door_zone else 0.0
+        self._spawn_grace_s = (
+            CHAMBER_EXIT_SPAWN_GRACE_S if self._must_clear_door_zone else 4.0
+        )
         self._sounds = self._load_sounds()
         self._fog_surf = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
         # Death summary overlay state — populated in _death().
@@ -224,10 +220,36 @@ class WorldScene:
         self._supply_legend_open = False
         self._legend_header_rect: Optional[pygame.Rect] = None
 
+        self._start_surface_map_ambient_music()
+        self._purge_zombies_in_safe_zone()
+
+    def _start_surface_map_ambient_music(self) -> None:
+        """Loop underground / parking ventilation rumble while on the surface map."""
+        if not pygame.mixer.get_init():
+            return
+        path = os.path.join(self.assets_dir, _SURFACE_MAP_AMBIENT_MP3)
+        if not os.path.isfile(path):
+            return
+        try:
+            pygame.mixer.music.load(path)
+            pygame.mixer.music.set_volume(0.38)
+            pygame.mixer.music.play(-1)
+        except pygame.error:
+            pass
+
+    @staticmethod
+    def _stop_surface_map_ambient_music() -> None:
+        if not pygame.mixer.get_init():
+            return
+        try:
+            pygame.mixer.music.stop()
+        except pygame.error:
+            pass
+
     def _load_sounds(self) -> dict:
         sounds: dict = {}
         mapping = {
-            "shoot": ("sounds/shoot.wav", "shoot.wav"),
+            "gunshot": (_GUNSHOT_NOVA_WAV, os.path.basename(_GUNSHOT_NOVA_WAV)),
             "hit": ("sounds/hit.wav", "hit.wav"),
             "explode": ("sounds/explode.wav", "explode.wav"),
             "footstep": ("sounds/footstep.wav", "footstep.wav"),
@@ -238,12 +260,34 @@ class WorldScene:
                 if s is not None:
                     sounds[key] = s
                     continue
+            path = os.path.join(self.assets_dir, rel.replace("/", os.sep))
+            if os.path.isfile(path):
+                try:
+                    sounds[key] = pygame.mixer.Sound(path)
+                except pygame.error:
+                    pass
+                continue
             path = os.path.join(self.assets_dir, legacy)
             if os.path.isfile(path):
                 try:
                     sounds[key] = pygame.mixer.Sound(path)
                 except pygame.error:
                     pass
+        # Knife-on-zombie hit: any file in sounds/ whose name starts with Freesound prefix.
+        sd = os.path.join(self.assets_dir, "sounds")
+        if os.path.isdir(sd):
+            for fn in sorted(os.listdir(sd)):
+                if not fn.startswith(_KNIFE_HIT_FILE_PREFIX):
+                    continue
+                low = fn.lower()
+                if not low.endswith((".wav", ".ogg", ".mp3")):
+                    continue
+                kpath = os.path.join(sd, fn)
+                try:
+                    sounds["knife_hit"] = pygame.mixer.Sound(kpath)
+                except pygame.error:
+                    continue
+                break
         return sounds
 
     def _play(self, name: str) -> None:
@@ -325,37 +369,112 @@ class WorldScene:
         if len(self.blood_decals) > 420:
             self.blood_decals = self.blood_decals[-320:]
 
-    def _try_spawn(self, dt: float) -> None:
-        """Maintain zombie population from world-wide spawns (density scales with distance from Chamber)."""
-        px, py = float(self.player.rect.centerx), float(self.player.rect.centery)
-        d_here = self._danger_at(px, py)
-        target = int(8 + 52 * (d_here**1.15))
-        alive = sum(1 for e in self.enemies if e.state == ZombieState.ALIVE)
-        if alive >= target:
-            return
-        self._spawn_credit += dt * (0.5 + 2.8 * d_here)
-        if self._spawn_credit < 1.0:
-            return
-        self._spawn_credit -= 1.0
+    @staticmethod
+    def _zombie_target_for_threat(danger: float) -> int:
+        """~0–1 at the door, scaling to ~15 at 100% threat."""
+        d = max(0.0, min(1.0, danger))
+        if d < 0.08:
+            return 0
+        if d < 0.18:
+            return 1
+        if d < 0.30:
+            return 2
+        return int(2 + 13 * ((d - 0.2) / 0.8) ** 1.08)
 
-        ts = self.tile_map.tile_size
+    def _count_alive_near(self, px: float, py: float, radius: float) -> int:
+        r2 = radius * radius
+        n = 0
+        for e in self.enemies:
+            if e.state != ZombieState.ALIVE:
+                continue
+            ex = float(e.rect.centerx) - px
+            ey = float(e.rect.centery) - py
+            if ex * ex + ey * ey <= r2:
+                n += 1
+        return n
+
+    def _spawn_zombie_at(self, x: float, y: float, d_here: float) -> None:
+        dz = self._danger_at(x, y)
+        zt = random_zombie_type_for_danger(dz * 0.94 + d_here * 0.06)
+        scale = 0.78 + 0.68 * max(dz, d_here)
+        self.enemies.append(Enemy(x, y, zt, wave_scale=scale))
+
+    def _purge_zombies_in_safe_zone(self) -> None:
+        """Remove living zeds inside the chamber safe bubble (e.g. after exit)."""
+        ccx, ccy = self.chamber_center
+        r2 = CHAMBER_SAFE_RADIUS * CHAMBER_SAFE_RADIUS
+        kept: List[Enemy] = []
+        for e in self.enemies:
+            if e.state == ZombieState.DEAD:
+                kept.append(e)
+                continue
+            ex = float(e.rect.centerx) - ccx
+            ey = float(e.rect.centery) - ccy
+            if ex * ex + ey * ey > r2:
+                kept.append(e)
+        self.enemies = kept
+
+    def _pick_spawn_near_player(self, px: float, py: float, d_here: float) -> Optional[Tuple[float, float]]:
+        """Ring around the player so new zeds are actually seen, not on the other side of the map."""
+        ts = float(self.tile_map.tile_size)
         pw, ph = float(self.tile_map.pixel_width), float(self.tile_map.pixel_height)
         ccx, ccy = self.chamber_center
-        for _ in range(32):
-            x = random.uniform(ts * 2, pw - ts * 2)
-            y = random.uniform(ts * 2, ph - ts * 2)
+        min_d = ZOMBIE_SPAWN_MIN_DIST + 40 * (1.0 - d_here)
+        max_d = ZOMBIE_SPAWN_MAX_DIST_BASE + (ZOMBIE_SPAWN_MAX_DIST_FAR - ZOMBIE_SPAWN_MAX_DIST_BASE) * d_here
+        if d_here < 0.2:
+            max_d = min(max_d, 420.0)
+        pad = ts * 2
+        for _ in range(40):
+            ang = random.uniform(0, math.tau)
+            dist = random.uniform(min_d, max_d)
+            x = px + math.cos(ang) * dist
+            y = py + math.sin(ang) * dist
+            if x < pad or y < pad or x > pw - pad or y > ph - pad:
+                continue
             col, row = int(x // ts), int(y // ts)
             if self.tile_map.is_solid_tile(col, row):
                 continue
-            if math.hypot(x - ccx, y - ccy) < 105:
+            if math.hypot(x - ccx, y - ccy) < CHAMBER_SAFE_RADIUS * 0.92:
                 continue
             dz = self._danger_at(x, y)
-            if dz < 0.05 and random.random() < 0.4:
+            if d_here < 0.2 and dz > d_here + 0.08:
                 continue
-            zt = random_zombie_type_for_danger(dz * 0.94 + d_here * 0.06)
-            scale = 0.78 + 0.68 * dz
-            self.enemies.append(Enemy(x, y, zt, wave_scale=scale))
+            if dz < 0.04 and random.random() < 0.55:
+                continue
+            return x, y
+        return None
+
+    def _try_spawn(self, dt: float) -> None:
+        """Keep nearby zombie count tied to local threat (~0 at door → ~15 at 100%)."""
+        if self._spawn_grace_s > 0.0:
+            self._spawn_grace_s = max(0.0, self._spawn_grace_s - dt)
+            self._purge_zombies_in_safe_zone()
             return
+
+        px = float(self.player.rect.centerx)
+        py = float(self.player.rect.centery)
+        d_here = self._danger_at(px, py)
+        self._purge_zombies_in_safe_zone()
+        target = self._zombie_target_for_threat(d_here)
+        if target <= 0:
+            return
+        nearby = self._count_alive_near(px, py, ZOMBIE_NEAR_RADIUS)
+        if nearby >= target:
+            return
+
+        deficit = target - nearby
+        self._spawn_credit += dt * (0.65 + 3.2 * d_here + 0.25 * deficit)
+        burst = 1 if deficit <= 2 else min(2, deficit)
+
+        spawned = 0
+        while self._spawn_credit >= 1.0 and nearby < target and spawned < burst:
+            self._spawn_credit -= 1.0
+            pos = self._pick_spawn_near_player(px, py, d_here)
+            if pos is None:
+                break
+            self._spawn_zombie_at(pos[0], pos[1], d_here)
+            nearby += 1
+            spawned += 1
 
     @staticmethod
     def _build_damage_vignette() -> pygame.Surface:
@@ -418,6 +537,7 @@ class WorldScene:
                     speed=w.bullet_speed,
                     trail_interval=w.trail_interval,
                     atlas=self.atlas,
+                    weapon_id=w.id,
                 )
             )
         self.player.register_shot()
@@ -427,7 +547,8 @@ class WorldScene:
         flash = 1.3 if w.id == "shotgun" else 1.0
         self.lighting.trigger_muzzle_flash(flash)
         self.camera.add_shake(SHAKE_SHOOT_MAG * (1.1 if w.id == "shotgun" else 1.0), SHAKE_SHOOT_DUR)
-        self._play("shoot")
+        if w.id != "knife":
+            self._play("gunshot")
         self._gunshot_world = (bx, by)
         self._gunshot_ttl = 0.42
 
@@ -688,6 +809,8 @@ class WorldScene:
 
         px, py = float(self.player.rect.centerx), float(self.player.rect.centery)
         danger = self._danger_at(px, py)
+        player_danger = min(danger, 0.12) if danger < 0.20 else danger
+        ccx, ccy = self.chamber_center
         night = 0.5 + 0.5 * math.sin(self._world_time * 0.012)
         dark = int(72 + 48 * night + danger * 22)
         self.lighting.set_ambient(dark, (12 + int(6 * night), 14 + int(8 * night), 22 + int(10 * night)))
@@ -702,12 +825,15 @@ class WorldScene:
             if math.hypot(ex - px, ey - py) > 2400:
                 continue
             ed = self._danger_at(ex, ey)
+            if player_danger < 0.20:
+                if math.hypot(ex - ccx, ey - ccy) < CHAMBER_SAFE_RADIUS:
+                    ed = min(ed, 0.05)
             e.update(
                 dt,
                 self.player.rect,
                 self.tile_map,
                 None,
-                danger=ed * 0.65 + danger * 0.35,
+                danger=ed * 0.65 + player_danger * 0.35,
                 gunshot_world=gs,
                 gunshot_ttl=gt,
             )
@@ -727,7 +853,10 @@ class WorldScene:
                     e.take_damage(b.damage)
                     e.apply_knockback(b.rect.centerx, b.rect.centery)
                     b.alive = False
-                    self._play("hit")
+                    if b.weapon_id == "knife" and self._sounds.get("knife_hit"):
+                        self._play("knife_hit")
+                    else:
+                        self._play("hit")
                     hx, hy = e.rect.centerx, e.rect.centery
                     if was_alive and e.state == ZombieState.DYING:
                         self.particles.explosion(hx, hy)
@@ -977,4 +1106,5 @@ class WorldScene:
                 if self.running:
                     self.draw(fps)
         finally:
+            self._stop_surface_map_ambient_music()
             pygame.mouse.set_visible(True)

@@ -39,6 +39,12 @@ SHAKE_SHOOT_DUR = 0.07
 SHAKE_KILL_MAG = 8.0
 SHAKE_KILL_DUR = 0.14
 
+_GUNSHOT_NOVA_WAV = (
+    "sounds/608797__novasoundtechnology__nova-cartoon-gunshot-heavy-noise-reduction-"
+    "shot-gun-shooting-nova-sound.wav"
+)
+_KNIFE_HIT_FILE_PREFIX = "573299__samuel"
+
 
 @dataclass
 class BloodDecal:
@@ -84,6 +90,7 @@ class Game:
         self._kills_for_next_wave = 12
         self.running = True
         self._sounds = self._load_sounds()
+        self._start_background_music()
         self._dust_timer = 0.0
         self._spawn_starting_zombies()
 
@@ -106,7 +113,7 @@ class Game:
     def _load_sounds(self) -> dict:
         sounds = {}
         mapping = {
-            "shoot": ("sounds/shoot.wav", "shoot.wav"),
+            "gunshot": (_GUNSHOT_NOVA_WAV, os.path.basename(_GUNSHOT_NOVA_WAV)),
             "hit": ("sounds/hit.wav", "hit.wav"),
             "explode": ("sounds/explode.wav", "explode.wav"),
         }
@@ -115,13 +122,47 @@ class Game:
             if s is not None:
                 sounds[key] = s
                 continue
+            path = os.path.join(self.assets_dir, rel.replace("/", os.sep))
+            if os.path.isfile(path):
+                try:
+                    sounds[key] = pygame.mixer.Sound(path)
+                except pygame.error:
+                    pass
+                continue
             path = os.path.join(self.assets_dir, legacy)
             if os.path.isfile(path):
                 try:
                     sounds[key] = pygame.mixer.Sound(path)
                 except pygame.error:
                     pass
+        sd = os.path.join(self.assets_dir, "sounds")
+        if os.path.isdir(sd):
+            for fn in sorted(os.listdir(sd)):
+                if not fn.startswith(_KNIFE_HIT_FILE_PREFIX):
+                    continue
+                low = fn.lower()
+                if not low.endswith((".wav", ".ogg", ".mp3")):
+                    continue
+                kpath = os.path.join(sd, fn)
+                try:
+                    sounds["knife_hit"] = pygame.mixer.Sound(kpath)
+                except pygame.error:
+                    continue
+                break
         return sounds
+
+    def _start_background_music(self) -> None:
+        """Load and loop background music from assets/sounds/music.ogg (or .mp3)."""
+        for filename in ("sounds/music.ogg", "sounds/music.mp3", "music.ogg", "music.mp3"):
+            path = os.path.join(self.assets_dir, filename)
+            if os.path.isfile(path):
+                try:
+                    pygame.mixer.music.load(path)
+                    pygame.mixer.music.set_volume(0.4)  # 0.0 to 1.0 — adjust to taste
+                    pygame.mixer.music.play(-1)          # -1 = loop forever
+                except pygame.error:
+                    pass
+                return
 
     def _play(self, name: str) -> None:
         s = self._sounds.get(name)
@@ -231,6 +272,7 @@ class Game:
                     speed=w.bullet_speed,
                     trail_interval=w.trail_interval,
                     atlas=self.atlas,
+                    weapon_id=w.id,
                 )
             )
         self.player.register_shot()
@@ -240,7 +282,8 @@ class Game:
         flash = 1.3 if w.id == "shotgun" else 1.0
         self.lighting.trigger_muzzle_flash(flash)
         self.camera.add_shake(SHAKE_SHOOT_MAG * (1.1 if w.id == "shotgun" else 1.0), SHAKE_SHOOT_DUR)
-        self._play("shoot")
+        if w.id != "knife":
+            self._play("gunshot")
 
     def update(self, dt: float) -> None:
         keys = pygame.key.get_pressed()
@@ -285,7 +328,10 @@ class Game:
                     e.take_damage(b.damage)
                     e.apply_knockback(b.rect.centerx, b.rect.centery)
                     b.alive = False
-                    self._play("hit")
+                    if b.weapon_id == "knife" and self._sounds.get("knife_hit"):
+                        self._play("knife_hit")
+                    else:
+                        self._play("hit")
                     hx, hy = e.rect.centerx, e.rect.centery
                     if was_alive and e.state == ZombieState.DYING:
                         self.particles.explosion(hx, hy)

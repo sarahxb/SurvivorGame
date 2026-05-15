@@ -13,8 +13,10 @@ import pygame
 
 from asset_manager import AssetManager
 from chamber import ChamberScene
+from chamber_progression import workbench_tier_bonus_steps
 from save_system import SaveGame, default_new_save, delete_save, load_save, save_exists, write_save
 from sprite_atlas import SpriteAtlas
+from world_runtime_cache import get_world_runtime, invalidate_world_cache
 from world_scene import WorldScene, SCREEN_H, SCREEN_W, TITLE
 
 
@@ -37,6 +39,7 @@ class SceneManager:
         self.running = True
         self.save: SaveGame | None = None
         self.assets = AssetManager(self.assets_dir)
+        self._atlas_cache: SpriteAtlas | None = None
 
     @property
     def screen(self) -> pygame.Surface:
@@ -53,7 +56,37 @@ class SceneManager:
             pass
 
     def _atlas(self) -> SpriteAtlas:
-        return SpriteAtlas(self.assets_dir, tile_size=32, assets=self.assets)
+        if self._atlas_cache is None:
+            self._atlas_cache = SpriteAtlas(self.assets_dir, tile_size=32, assets=self.assets)
+        return self._atlas_cache
+
+    def _draw_loading_overlay(self, message: str) -> None:
+        self.screen.fill((8, 10, 14))
+        label = self.font.render(message, True, (205, 210, 225))
+        self.screen.blit(label, (SCREEN_W // 2 - label.get_width() // 2, SCREEN_H // 2 - 18))
+        pygame.display.flip()
+        pygame.event.pump()
+
+    def _create_world_scene(self, sg: SaveGame, on_enter_chamber) -> WorldScene:
+        self._draw_loading_overlay("Loading surface...")
+        world_data = get_world_runtime(
+            self._atlas(),
+            int(sg.world_seed or 1),
+            workbench_tier_bonus_steps(sg.chamber_upgrades),
+        )
+        return WorldScene(
+            self._screen_holder,
+            self.clock,
+            self.project_dir,
+            sg,
+            on_enter_chamber=on_enter_chamber,
+            font=self.font,
+            font_small=self.font_small,
+            assets=self.assets,
+            toggle_fullscreen=self.toggle_fullscreen,
+            world_data=world_data,
+            atlas=self._atlas(),
+        )
 
     # ------------------------------------------------------------------
     # Intro cutscene
@@ -311,9 +344,11 @@ class SceneManager:
                 self.running = False
                 break
             if choice == "restart":
+                invalidate_world_cache()
                 delete_save(self.project_dir)
                 self.save = self._load_or_create_save(fresh=True)
             elif choice == "new":
+                invalidate_world_cache()
                 self.save = self._load_or_create_save(fresh=True)
             elif choice == "resume":
                 if not save_exists(self.project_dir):
@@ -356,34 +391,14 @@ class SceneManager:
                     # Run surface immediately after exit; avoids relying on a second while-iteration
                     # (which can fail to run in some environments / edge timing).
                     if sg is not None and sg.scene == "world":
-                        w = WorldScene(
-                            self._screen_holder,
-                            self.clock,
-                            self.project_dir,
-                            sg,
-                            on_enter_chamber=go_chamber,
-                            font=self.font,
-                            font_small=self.font_small,
-                            assets=self.assets,
-                            toggle_fullscreen=self.toggle_fullscreen,
-                        )
+                        w = self._create_world_scene(sg, go_chamber)
                         w.run()
                         if w.closed_to_menu:
                             break
                         sg = self.save
                     continue
 
-                w = WorldScene(
-                    self._screen_holder,
-                    self.clock,
-                    self.project_dir,
-                    sg,
-                    on_enter_chamber=go_chamber,
-                    font=self.font,
-                    font_small=self.font_small,
-                    assets=self.assets,
-                    toggle_fullscreen=self.toggle_fullscreen,
-                )
+                w = self._create_world_scene(sg, go_chamber)
                 w.run()
                 if w.closed_to_menu:
                     break

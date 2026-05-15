@@ -211,17 +211,28 @@ class ChamberScene:
         self._med_regen_acc = 0.0
         self._station_popup: Optional[Tuple[str, Tuple[str, ...]]] = None
         self._ambient_ch: Optional[pygame.mixer.Channel] = None
+        self._chamber_bgm_via_music = False
         if pygame.mixer.get_init():
-            for rel in ("sounds/chamber_ambient.wav", "sounds/chamber_ambient.ogg"):
-                amb_path = os.path.join(self.assets_dir, rel)
-                if os.path.isfile(amb_path):
-                    try:
-                        amb = pygame.mixer.Sound(amb_path)
-                        amb.set_volume(0.12)
-                        self._ambient_ch = amb.play(-1)
-                        break
-                    except pygame.error:
-                        continue
+            suspense_path = os.path.join(self.assets_dir, "sounds", "suspense.mp3")
+            if os.path.isfile(suspense_path):
+                try:
+                    pygame.mixer.music.load(suspense_path)
+                    pygame.mixer.music.set_volume(0.36)
+                    pygame.mixer.music.play(-1)
+                    self._chamber_bgm_via_music = True
+                except pygame.error:
+                    self._chamber_bgm_via_music = False
+            if not self._chamber_bgm_via_music:
+                for rel in ("sounds/chamber_ambient.wav", "sounds/chamber_ambient.ogg"):
+                    amb_path = os.path.join(self.assets_dir, rel)
+                    if os.path.isfile(amb_path):
+                        try:
+                            amb = pygame.mixer.Sound(amb_path)
+                            amb.set_volume(0.12)
+                            self._ambient_ch = amb.play(-1)
+                            break
+                        except pygame.error:
+                            continue
 
         # UI state ----------------------------------------------------------
         self.terminal_open = False
@@ -303,6 +314,12 @@ class ChamberScene:
         self.running = False
 
     def _stop_ambient(self) -> None:
+        if self._chamber_bgm_via_music:
+            try:
+                pygame.mixer.music.stop()
+            except pygame.error:
+                pass
+            self._chamber_bgm_via_music = False
         if self._ambient_ch is not None:
             try:
                 self._ambient_ch.stop()
@@ -759,35 +776,33 @@ class ChamberScene:
             self.screen.blit(s, (sx - s.get_width() // 2, sy - s.get_height() // 2))
 
     def _draw_interaction_hints(self, cam) -> None:
+        """No colored hitbox rectangles around stations — only text when near. Icons: `_draw_station_sprites`."""
         pr = self.player.rect.inflate(72, 72)
 
-        def zone(r: pygame.Rect, label: str, color: Tuple[int, int, int]) -> None:
+        def hint_if_near(r: pygame.Rect, label: str) -> None:
+            if not pr.colliderect(r):
+                return
             x, y = cam.world_to_screen(r.x, r.y)
-            rect = pygame.Rect(x, y, r.w, r.h)
-            hi = pr.colliderect(r)
-            pygame.draw.rect(self.screen, color, rect, width=2 if hi else 1, border_radius=4)
-            if hi:
-                t = self.font_small.render(label, True, (245, 248, 255))
-                self.screen.blit(t, (x, max(4, y - 20)))
+            t = self.font_small.render(label, True, (220, 225, 240))
+            self.screen.blit(t, (x, max(4, y - 22)))
 
-        zone(self._bed_rect, "Bed — E save", (170, 185, 215))
-        zone(self._station_desk, "Command desk — E terminal", (200, 175, 130))
-        zone(self._station_supply, "Supply crates — E item stash", (160, 200, 255))
-        zone(self._station_locker, "Weapon locker — E armory list", (255, 200, 140))
-        zone(self._station_workbench, "Workbench — E upgrades", (210, 170, 120))
-        zone(self._station_medical, "Med bay — E upgrades (medical)", (120, 220, 190))
-        zone(self._station_radio, "Radio desk — E readout", (160, 200, 240))
-        zone(self._station_ammo, "Ammo rack — E load / deposit", (230, 220, 160))
-        ex, ey = cam.world_to_screen(self._exit_rect.x, self._exit_rect.y)
-        er = pygame.Rect(ex, ey, self._exit_rect.w, self._exit_rect.h)
-        pygame.draw.rect(self.screen, (120, 220, 170), er, width=2, border_radius=4)
-        et = self.font_small.render("Expedition door — stand in zone (south)", True, (190, 245, 210))
-        self.screen.blit(et, (ex, ey - 20))
+        hint_if_near(self._bed_rect, "Bed — E save")
+        hint_if_near(self._station_desk, "Command desk — E terminal")
+        hint_if_near(self._station_supply, "Supply — E item stash")
+        hint_if_near(self._station_locker, "Locker — E weapons")
+        hint_if_near(self._station_workbench, "Workbench — E upgrades")
+        hint_if_near(self._station_medical, "Med bay — E upgrades")
+        hint_if_near(self._station_radio, "Radio — E readout")
+        hint_if_near(self._station_ammo, "Ammo rack — E ammo")
+        if pr.colliderect(self._exit_trigger.inflate(24, 24)):
+            ex, ey = cam.world_to_screen(self._exit_rect.x, self._exit_rect.y)
+            et = self.font_small.render("Expedition — stand in south zone", True, (200, 235, 210))
+            self.screen.blit(et, (ex, max(4, ey - 22)))
 
         self._draw_station_sprites(cam)
 
     def _draw_station_sprites(self, cam) -> None:
-        """Draw simple icon graphics inside each station zone so they are recognizable at a glance."""
+        """Simple procedural icons at each station center (not zone-outline boxes)."""
         def _icon_center(r: pygame.Rect) -> Tuple[int, int]:
             wx, wy = r.centerx, r.centery
             return cam.world_to_screen(float(wx), float(wy))

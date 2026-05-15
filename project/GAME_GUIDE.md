@@ -1,13 +1,32 @@
-# Survival Extraction — Player Guide & Feature Reference
+# Survival Extraction — Story, Player Guide & Feature Reference
 
-This document describes how to run the game, all major gameplay systems, controls, and planned improvements. For older technical notes about the original arena prototype, see `DOCUMENTATIE.md`. For an additional Romanian-language ideas list, see `VIITOR_IMPLEMENTARI.md`.
+This document is the **primary narrative and gameplay reference** for the current **Survival / Extraction** build. Technical architecture (modules, data flow, implementation notes) is in **`DOCUMENTATIE.md`**.
+---
+
+## Storyline (intro + setting)
+
+The game opens with an **intro cutscene** . Summarized premise:
+
+- **2029** — an outbreak (virus / lab accident — details left vague) collapses society within weeks: power grids down, cities empty.
+- **Infected** are relentless pursuers; you survived and found an underground **Chamber** — thick walls, a heavy door, a few cans of food.
+- **Supplies run out**; resources and hope lie **outside** in the ruins — along with the infected.
+- Gameplay loop: **go out, scavenge, survive, return** — or die trying.
+
+**Cutscene controls**
+
+| Key | Action |
+|-----|--------|
+| **SPACE** / **ENTER** | If text still typing: finish slide; if slide complete: start fade to next slide |
+| **ESC** | Skip entire intro and go to main menu |
+
+After the cutscene (or skip), the **main menu** appears.
 
 ---
 
 ## Quick start
 
-1. **Python**: 3.10+ recommended (uses modern type hints in some modules).
-2. **Install**: from the `project` folder (where `requirements.txt` lives):
+1. **Python**: 3.10+ recommended.
+2. **Install** (from the `project` folder):
 
    ```bash
    pip install -r requirements.txt
@@ -19,9 +38,9 @@ This document describes how to run the game, all major gameplay systems, control
    python main.py
    ```
 
-   The entry point loads the **Survival / Extraction** flow (`scene_manager`), not the legacy standalone arena in `game.py`.
+   Entry: `main.py` → `game.main()` → `scene_manager.main()` → **intro** → **menu** → Chamber or World. The legacy arena in `game.py` is **not** this flow.
 
-4. **Save file**: progress is stored as JSON in the project directory (see `save_system.py` / `savegame.json` when present).
+4. **Save**: JSON beside the game scripts (`save_system.py`; often `savegame.json`).
 
 ---
 
@@ -29,20 +48,20 @@ This document describes how to run the game, all major gameplay systems, control
 
 | Key | Action |
 |-----|--------|
-| **1** | Resume (only if a save exists) |
-| **2** | New Game (new world seed + fresh run state) |
-| **3** | Restart save (deletes save file, then starts fresh) |
+| **1** | Resume (if save exists) |
+| **2** | New game (new `world_seed`, fresh run fields) |
+| **3** | Restart save (delete save file, then new game) |
 | **4** or **ESC** | Quit |
-| **F11** or **Alt+Enter** | Toggle fullscreen (logical resolution 1280×720) |
+| **F11** or **Alt+Enter** | Fullscreen (logical 1280×720; display surface swapped via `SceneManager._screen_holder`) |
 
 ---
 
-## High-level loop
+## Core game loop (gameplay)
 
-1. **Chamber** — safe hub: permanent stash, weapons, ammo, upgrades, backpack prep. No enemies.
-2. **World** — procedural open map: zombies scale with distance from the Chamber, loot, survival (hunger/thirst), death penalty if you die outside.
-3. **Return** — stand in the **south door zone** on the surface (~0.5 s) to enter the Chamber alive; carried weapons are promoted to the permanent weapon stash.
-4. **Death outside** — run loot is lost (backpack emptied, run weapons not in the Chamber stash removed, loaded ammo cleared). Chamber stash, chamber ammo, and upgrades stay.
+1. **Chamber** — safe hub: permanent stash, weapons, ammo, upgrades, backpack. No enemies. Interior map is **44×22** tiles (wider workshop strip on the right).
+2. **World** — procedural surface: zombies and loot scale with **distance from the Chamber**, hunger/thirst drain, extraction door on the **south** of the surface map.
+3. **Safe return** — stand in the south **door trigger** ~0.5 s → `apply_safe_return` promotes carried weapons to `chamber_weapon_stash`, then Chamber scene loads with a **safe spawn** away from the exit trigger (no instant re-exit).
+4. **Death outside** — run layer wiped (`apply_death_penalty`): backpack, carried weapons not in stash, loaded ammo. Permanent chamber data **unchanged**.
 
 ---
 
@@ -50,185 +69,144 @@ This document describes how to run the game, all major gameplay systems, control
 
 ### Purpose
 
-- Prepare loadout before expeditions.
-- Move items between **backpack** (goes with you outside) and **chamber stash** (survives death).
-- Manage **chamber weapon stash** and equip weapons into slots (primary / secondary / melee).
-- Pull **ammo** from the chamber ammo stash into your carried ammo, or deposit carried ammo back.
-- Buy **upgrades** with resources from the stash (storage, workbench, medical, generator, water filter, radio).
+- Equip loadout from **chamber weapon stash** (primary / secondary / melee).
+- Move items **backpack ↔ chamber stash** (stash survives death).
+- Refill or **deposit ammo** vs `chamber_ammo_stash`.
+- Buy **upgrades** (`chamber_upgrades`: storage, workbench, medical, generator, water filter, radio) paying from stash + ammo stash.
 
-### Layout (stations)
+### Physical layout
 
-Interactables are grouped on the **right**; the **left** stays open for movement. Walk near a zone and press **E** (labels appear when you are close).
+- **Left**: open floor, **bed**, **command desk**.
+- **Right**: supply zone, lockers, radio, med bay, **workbench**, props from `build_chamber_interior()` (`MapObject` + fallback drawing in `map.py`: `crate`, `locker`, `shelf_unit`, `radio_set`, `medkit_station`, `barrier`, `debris`).
+- **Interaction**: each station has a **world-space `pygame.Rect`**. Press **E** when your rect overlaps (with small inflation in code). **Colored zone-outline rectangles** (full-size hitbox frames) are **not** drawn — small **procedural icons** (desk, med bay, locker, etc.) remain at station centers, and a **short text hint** appears when you walk **near** a zone. Map `MapObject` props stay the main scenery.
 
-| Station | Key | What it opens |
-|---------|-----|----------------|
-| **Bed** | **E** | Quick save + toast |
-| **Command desk** | **E** | Full **terminal** (toggle). Default tab: Loadout |
-| **Supply crates** | **E** | Terminal → **Items** (backpack ↔ stash) |
-| **Weapon locker** | **E** | Terminal → **Weapons** |
-| **Workbench** | **E** | Terminal → **Upgrades** (cursor on workbench line) |
-| **Med bay** | **E** | Terminal → **Upgrades** (cursor on medical line) |
-| **Radio desk** | **E** | Small **popup** (flavor + hints); **E** / **ESC** to close |
-| **Ammo rack** | **E** | Terminal → **Ammo** |
+### Stations (E)
 
-### Terminal (when open)
+| Station | Opens |
+|---------|--------|
+| Bed | Quick save + toast |
+| Command desk | Full **terminal** (toggle); default tab Loadout |
+| Supply | Terminal → **Items** |
+| Locker | Terminal → **Weapons** |
+| Workbench | Terminal → **Upgrades** (cursor on workbench upgrade) |
+| Med bay | Terminal → **Upgrades** (cursor on medical upgrade) |
+| Radio | **Popup** (flavor + hints); **E** / **ESC** closes |
+| Ammo rack | Terminal → **Ammo** |
 
-- **TAB** / **[** / **]** — cycle tabs (Loadout, Weapons, Items, Ammo, Upgrades).
-- **ESC** — close terminal (or close radio popup first if open).
-- Tab-specific keys are shown in the terminal panels (e.g. Items: **UP/DOWN** row, **LEFT/RIGHT** slot, **ENTER** move one, **A** move all).
+### Terminal
 
-### Other Chamber keys
+- **TAB** / **[** / **]** — switch tabs.
+- **ESC** — close terminal, or close radio popup first, or exit to menu from Chamber when nothing is open.
+
+### Other keys in Chamber
 
 | Key | Action |
 |-----|--------|
-| **Q** / **R** / **F** | Use **food** / **water** / **medkit** from backpack (when terminal is closed) |
-| **F11** / **Alt+Enter** | Fullscreen toggle |
-| **ESC** | Close popup/terminal, or return to main menu (saves first) |
+| **Q** / **R** / **F** | Food / water / medkit from backpack (terminal closed) |
+| **F11** / **Alt+Enter** | Fullscreen |
 
 ### Leaving the Chamber
 
-- Walk into the **green south “expedition” zone** and stay ~0.45 s (no key). You spawn on the surface near the door.
-- A short **grace** after loading prevents instant re-trigger if spawn overlaps the door zone.
+- South **expedition** zone: dwell timer (~0.45 s) then transition to world; `_exit_zone_grace_s` on load avoids spawn overlap bugs.
 
-### Atmosphere (optional)
+### Optional audio
 
-- If you add `assets/sounds/chamber_ambient.wav` or `chamber_ambient.ogg`, a quiet loop may play in the Chamber and stops when you leave.
+- `assets/sounds/chamber_ambient.wav` or `.ogg` — quiet loop; stopped on exit / quit (`_stop_ambient`).
 
 ---
 
 ## World (surface)
 
-### Movement & combat
+### Controls
 
 | Input | Action |
 |-------|--------|
 | **W A S D** | Move |
-| **Mouse** | Aim; **left button** hold to fire (if the current weapon can shoot) |
-| **1 / 2 / 3** | Switch weapon slots |
-| **ESC** | Save and return to main menu |
+| **Mouse** | Aim; **left click** hold to fire |
+| **1 / 2 / 3** | Weapon slots |
+| **Q / R / F** | Food / water / medkit from **backpack** |
+| **L** | Toggle supply legend (click header) |
+| **ESC** | Save + main menu |
 | **F11** / **Alt+Enter** | Fullscreen |
 
 ### Survival
 
-- **Hunger** and **thirst** drain over time outside; values are shown on the HUD.
-- **Q** — eat **food** from backpack (if any).
-- **R** — drink **water**.
-- **F** — use **medkit** (heals up to effective max HP, which can rise with Chamber medical upgrades).
+Hunger/thirst on HUD; upgrades can reduce drain on expeditions.
 
 ### Loot
 
-- Pickups use sprites; glow varies by item type.
-- **Loot zones** (stores, cars, military, hospitals, police, labs, hidden stashes) bias different item categories.
-- **Distance** from the Chamber affects **tier** (basic / military / rare) and quantities; rare tech is gated far from home.
-- Collected loot can **respawn** after a long random delay (same zone).
-- **L** — toggle supply **legend** (click header works too).
+- Categories: food, water, ammo types, medkits, weapon parts, batteries, scrap, rare tech, weapons.
+- **Zone kinds** bias tables: store, car, military, hospital, police, lab (with `tier_boost`), hidden.
+- **Distance** → tier (basic / military / rare) and quantities; **tech** gated by distance + rare tier.
+- **Respawn queue** persisted on save; fires in-world after a long delay.
 
-### Minimap & radio
+### Minimap
 
-- With the **radio / scanner** upgrade, the minimap can show **colored pings** for nearby loot zone types.
+- With **radio** upgrade: pings for nearest zone anchors (colors by `zone_kind` in `ui_hud.py`).
 
-### Extract (return alive)
+### Extract & death
 
-- South **door** footprint on the minimap; stand in the overlap zone ~0.5 s to **enter Chamber** safely and promote carried weapons to the stash.
-
-### Death
-
-- If HP hits zero outside: summary overlay, **run loot** wiped per save rules, then you respawn in the Chamber. Permanent progression (stash, chamber ammo, upgrades) remains.
+- South door overlap → Chamber + safe return.
+- HP = 0 → `_death()` once, overlay, `apply_death_penalty`, return to Chamber.
 
 ---
 
 ## Saves & persistence
 
-### Permanent (survives death)
+| Layer | Fields (concept) |
+|-------|-------------------|
+| **Permanent** | `chamber_weapon_stash`, `chamber_ammo_stash`, `chamber_stash`, `chamber_upgrades`, … |
+| **Run** | `backpack`, `owned_weapon_ids`, `ammo`, world positions while `scene == "world"` |
 
-- `chamber_weapon_stash`, `chamber_ammo_stash`, `chamber_stash` (items), `chamber_upgrades`, and related meta.
-
-### Run / expedition (lost on death outside)
-
-- Backpack contents, weapons carried that are **not** in the chamber stash, loaded ammo, world position while `scene == "world"`.
-
-### Files
-
-- Save path is managed by `save_system.py` (typically next to the game scripts). **Restart save** from the menu deletes it.
+`SAVE_VERSION` and migration live in `save_system.py`.
 
 ---
 
-## Technical / module map (Survival build)
+## Module map (where to change what)
 
-| Area | Main modules |
-|------|----------------|
-| Menu & routing | `scene_manager.py`, `main.py` |
+| Area | Modules |
+|------|---------|
+| Intro + menu + routing | `scene_manager.py`, `main.py` → `game.py` |
 | Chamber | `chamber.py`, `chamber_progression.py` |
 | World | `world_scene.py`, `world_gen.py`, `world_manager.py` |
 | Loot | `loot_system.py`, `loot_sprites.py` |
-| Player / combat | `player.py`, `weapons.py`, `bullet.py`, `enemy.py` |
 | Inventory | `inventory.py` |
 | Save | `save_system.py` |
-| UI | `ui_hud.py` |
-| Map / props | `map.py`, `chunk_tilemap.py`, `sprite_atlas.py` |
+| HUD / minimap | `ui_hud.py` |
+| Map props | `map.py`, `sprite_atlas.py`, `chunk_tilemap.py` |
 
 ---
 
-## Future improvements & ideas
+## Recent design changes (changelog summary)
 
-Below is a consolidated backlog (gameplay, UX, content, tech). Items are not committed roadmap order.
-
-### UX & flow
-
-- In-game **pause** (e.g. **P**) that freezes simulation but keeps a blurred snapshot or static panel.
-- **Rebindable keys** and a proper **Options** screen (volume, fullscreen, sensitivity).
-- **Tutorial** first-run overlay for Chamber stations and surface extract loop.
-- **Controller** support (gamepad aim assist optional).
-
-### Chamber & meta
-
-- Separate **“deposit box”** UI from the full item tab for faster dump-after-run.
-- **Visual upgrade tiers** on props (workbench clutter, med bay gear) as upgrades level up.
-- **Crafting** recipes consuming scrap / tech modules (beyond upgrade costs only).
-
-### World & content
-
-- **Named POIs** on the minimap, quest hooks, or faction stash drops.
-- **Day/night** or weather affecting zombie density and loot weights.
-- **Boss / elite** encounters at military / lab sites.
-- **Vehicles** or limited fast travel with fuel cost.
-
-### Combat & loot
-
-- **Reload** / magazine model per weapon family.
-- **Throwable** or **melee charge** moves.
-- More **weapon families** and attachment slots (using `weapon_parts`).
-
-### AI
-
-- Smarter **pathfinding** in dense ruins (e.g. A* on a coarse grid) with performance caps.
-- Zombie **variants** (sprint, scream, acid pool on death).
-
-### Audio & presentation
-
-- **Music** loops (menu + world) with separate volume from SFX.
-- More **positional** or **ambient** surface layers (wind, distant gunfire).
-- **Localized** UI (full EN/RO toggle) instead of mixed strings.
-
-### Engineering
-
-- **Settings JSON** (volume, last fullscreen state).
-- **Tests** for `save_system`, loot rolls, tier curves (pytest, headless).
-- **CI** + **packaging** (PyInstaller / zip release).
-- **Credits / licenses** file for third-party fonts and sprites.
-
-### Legacy prototype
-
-- The original **arena horde** mode in `game.py` is still present for reference; it is **not** started by `main.py` today. Optional: merge into menu as “Arcade mode” or remove to reduce confusion.
+- **Intro cutscene** before menu (`SceneManager._cutscene_loop`, slides in `_SLIDES`).
+- **Fullscreen** via `_screen_holder` + `toggle_fullscreen`; scenes take `List[Surface]` + `screen` property.
+- **Chamber** widened to **44** columns; **station-based E** UX; terminal unchanged under the hood.
+- **Station UI**: **removed** only the large **colored rectangle outlines** around interaction zones; **kept** small procedural **station icons** (bed/desk/crates/locker/radio/med/workbench/ammo labels) at station centers + **text hints** when the player is near.
+- **Loot POIs**: hospital, police, lab, military, etc.; `build_zones_from_world`, `tier_boost_for_zone_kind` for lab respawns.
+- **Death bugfix**: death penalty no longer runs from `handle_events` every frame (`world_scene._death()`).
+- **HUD**: Chamber bottom bar with bars + hints; toasts top-center.
 
 ---
 
-## Contributing / extending
+## Future improvements
 
-- Prefer matching existing patterns (dataclasses for save payload, `SceneManager` for display surface holder + fullscreen).
-- New Chamber props: add `MapObject` entries in `build_chamber_interior` and matching interaction rects in `ChamberScene`; add fallback draw branches in `map.py` if the atlas has no PNG for the new key.
-- New loot types: extend `ItemId` + `STACK_LIMITS` in `inventory.py`, sprites in `loot_sprites.py`, tables in `loot_system.py`, and HUD strings in `world_scene.py` / `ui_hud.py`.
+(See also `VIITOR_IMPLEMENTARI.md`.)
+
+- Pause menu, rebindable keys, options screen.
+- Tutorial overlay post-intro.
+- More audio/music; localization (EN/RO toggle).
+- Tests for save/load and loot rolls; CI; PyInstaller build.
+- Optional: expose legacy `game.py` arena as “Arcade” from menu.
 
 ---
 
-*Last updated to reflect the Survival / Extraction flow (Chamber hub, procedural world, loot tiers, stations, fullscreen).*
+## Contributing
+
+- Match existing patterns (`SaveGame` dataclass, `SceneManager` display ownership).
+- New loot: `ItemId`, `STACK_LIMITS`, `loot_sprites`, `loot_system` tables, HUD strings.
+- New Chamber props: `build_chamber_interior` + station `Rect` + optional `map.py` fallback draw.
+
+---
+
+*Last updated: intro cutscene; Chamber keeps station icons, no colored zone-frame rectangles; 44-wide hub; Survival extraction loop.*
