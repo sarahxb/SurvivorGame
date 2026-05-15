@@ -4,9 +4,10 @@ Main menu + scene routing: Chamber interior, open world, persistent saves.
 
 from __future__ import annotations
 
+import math
 import os
 import random
-from typing import List
+from typing import List, Tuple
 
 import pygame
 
@@ -53,6 +54,189 @@ class SceneManager:
 
     def _atlas(self) -> SpriteAtlas:
         return SpriteAtlas(self.assets_dir, tile_size=32, assets=self.assets)
+
+    # ------------------------------------------------------------------
+    # Intro cutscene
+    # ------------------------------------------------------------------
+
+    _SLIDES: List[List[str]] = [
+        [
+            "2029.",
+            "",
+            "Nimeni nu știa cum a început.",
+            "Un virus. O armă. Un accident de laborator.",
+            "Nu mai contează.",
+        ],
+        [
+            "În 58 de zile, civilizația s-a oprit.",
+            "",
+            "Rețelele electrice — oprite.",
+            "Guvernele — tăcute.",
+            "Orașele — pustii.",
+        ],
+        [
+            "Cei infectați nu mai sunt oameni.",
+            "Nu simt durere. Nu obosesc. Nu se opresc.",
+            "",
+            "Ei caută.",
+            "Mereu.",
+        ],
+        [
+            "Tu ai supraviețuit.",
+            "Nu știi cum. Nu știi de ce.",
+            "",
+            "Ai găsit un adăpost subteran — îl numești Chamber.",
+            "Are pereți groși, o ușă rezistentă,",
+            "și câteva conserve rămase.",
+        ],
+        [
+            "Proviziile se termină.",
+            "",
+            "Afară, printre ruine, există resurse.",
+            "Există speranță.",
+            "",
+            "Există și ei.",
+        ],
+        [
+            "Ieși. Cauți. Supraviețuiești.",
+            "",
+            "Sau nu.",
+        ],
+    ]
+
+    def _cutscene_loop(self) -> bool:
+        """Plays the intro cutscene. Returns False if user quit the window."""
+        font_big = pygame.font.Font(None, 42)
+        font_body = pygame.font.Font(None, 30)
+        font_hint = pygame.font.Font(None, 24)
+
+        CHARS_PER_SEC = 38.0
+        SLIDE_FADE_DUR = 0.55
+
+        slide_idx = 0
+        char_pos: float = 0.0
+        fade_alpha: float = 0.0
+        fading_in = True
+        fading_out = False
+        fade_out_alpha: float = 255.0
+        skip_typing = False
+        clock = pygame.time.Clock()
+
+        # Pre-join slide text for total char counting
+        def _full_text(idx: int) -> str:
+            return "\n".join(self._SLIDES[idx])
+
+        while slide_idx < len(self._SLIDES):
+            dt = clock.tick(60) / 1000.0
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    return False
+                if event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_ESCAPE,):
+                        return True  # skip entire cutscene
+                    if event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                        full_len = len(_full_text(slide_idx))
+                        if char_pos < full_len and not skip_typing:
+                            skip_typing = True
+                            char_pos = float(full_len)
+                        else:
+                            fading_out = True
+
+            # Fade in
+            if fading_in:
+                fade_alpha = min(255.0, fade_alpha + 255.0 * dt / SLIDE_FADE_DUR)
+                if fade_alpha >= 255.0:
+                    fading_in = False
+
+            # Advance typing
+            if not fading_out and not skip_typing:
+                char_pos += CHARS_PER_SEC * dt
+
+            # Fade out
+            if fading_out:
+                fade_out_alpha = max(0.0, fade_out_alpha - 255.0 * dt / SLIDE_FADE_DUR)
+                if fade_out_alpha <= 0.0:
+                    slide_idx += 1
+                    char_pos = 0.0
+                    fade_alpha = 0.0
+                    fade_out_alpha = 255.0
+                    fading_in = True
+                    fading_out = False
+                    skip_typing = False
+                    continue
+
+            # Draw background
+            self.screen.fill((6, 7, 10))
+
+            # Subtle vignette
+            cx, cy = SCREEN_W // 2, SCREEN_H // 2
+            for r in range(6, 0, -1):
+                a = 18 + r * 6
+                vsurf = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
+                pygame.draw.ellipse(
+                    vsurf, (0, 0, 0, a),
+                    pygame.Rect(cx - SCREEN_W // 2 * r // 5, cy - SCREEN_H // 2 * r // 5,
+                                SCREEN_W * r // 5, SCREEN_H * r // 5)
+                )
+                self.screen.blit(vsurf, (0, 0))
+
+            lines = self._SLIDES[slide_idx]
+            full = _full_text(slide_idx)
+            visible_chars = int(char_pos)
+            shown = full[:visible_chars]
+            shown_lines = shown.split("\n")
+
+            # Draw lines
+            total_h = len(lines) * 36
+            start_y = SCREEN_H // 2 - total_h // 2 - 20
+            drawn_lines = 0
+            chars_left = visible_chars
+            for line_idx, line in enumerate(lines):
+                line_len = len(line) + 1  # +1 for \n
+                if chars_left <= 0:
+                    break
+                partial = line[:max(0, chars_left)]
+                chars_left -= line_len
+
+                if not line:
+                    drawn_lines += 1
+                    continue
+
+                is_first = (line_idx == 0 and line)
+                font = font_big if is_first else font_body
+                color = (220, 210, 190) if is_first else (180, 185, 195)
+
+                surf = font.render(partial, True, color)
+
+                # Apply fade-in alpha
+                alpha_surf = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
+                alpha_surf.blit(surf, (0, 0))
+                alpha_val = int(fade_alpha * (fade_out_alpha / 255.0))
+                alpha_surf.set_alpha(alpha_val)
+
+                tx = SCREEN_W // 2 - surf.get_width() // 2
+                ty = start_y + drawn_lines * 36
+                self.screen.blit(alpha_surf, (tx, ty))
+                drawn_lines += 1
+
+            # Hint text (only when typing is done)
+            full_shown = (int(char_pos) >= len(full))
+            if full_shown and not fading_out:
+                pulse = int(140 + 80 * math.sin(pygame.time.get_ticks() / 500.0))
+                hint_surf = font_hint.render("[ SPACE — continuă  ·  ESC — sari tot ]", True, (pulse, pulse - 20, pulse - 40))
+                hint_surf.set_alpha(int(fade_out_alpha))
+                self.screen.blit(hint_surf, (SCREEN_W // 2 - hint_surf.get_width() // 2, SCREEN_H - 60))
+
+            # Slide counter dots
+            dot_x = SCREEN_W // 2 - len(self._SLIDES) * 14 // 2
+            for d in range(len(self._SLIDES)):
+                col = (200, 180, 120) if d == slide_idx else (50, 55, 65)
+                pygame.draw.circle(self.screen, col, (dot_x + d * 14, SCREEN_H - 28), 4)
+
+            pygame.display.flip()
+
+        return True
 
     def _menu_loop(self) -> str:
         """Returns 'resume' | 'new' | 'restart' | 'quit'."""
@@ -117,6 +301,10 @@ class SceneManager:
         return sg
 
     def main_loop(self) -> None:
+        if not self._cutscene_loop():
+            self.running = False
+            pygame.quit()
+            return
         while self.running:
             choice = self._menu_loop()
             if choice == "quit":

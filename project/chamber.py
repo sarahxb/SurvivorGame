@@ -64,7 +64,7 @@ if TYPE_CHECKING:
 
 def build_chamber_interior(atlas: Optional["SpriteAtlas"], tile_size: int = 32) -> TileMap:
     """Bunker room: open living quarter on the left, organized stations + storage on the right."""
-    cols, rows = 40, 22
+    cols, rows = 44, 22
     floor = [[FLOOR_CONCRETE for _ in range(cols)] for _ in range(rows)]
     walls = [[WALL_NONE for _ in range(cols)] for _ in range(rows)]
     for r in range(rows):
@@ -78,20 +78,26 @@ def build_chamber_interior(atlas: Optional["SpriteAtlas"], tile_size: int = 32) 
 
     ts = tile_size
     objs: List[MapObject] = []
-    # --- Right wall: supply crates, shelves, locker, workbench (bunker workshop) ---
-    objs.append(MapObject(pygame.Rect(26 * ts, 4 * ts, ts, ts), "crate", True))
-    objs.append(MapObject(pygame.Rect(28 * ts, 4 * ts, ts, ts), "crate", True))
-    objs.append(MapObject(pygame.Rect(30 * ts, 4 * ts, ts, ts), "crate", True))
-    objs.append(MapObject(pygame.Rect(27 * ts, 5 * ts + 6, ts, ts - 6), "crate", True))
-    objs.append(MapObject(pygame.Rect(29 * ts, 5 * ts + 6, ts, ts - 6), "crate", True))
-    objs.append(MapObject(pygame.Rect(25 * ts, 7 * ts + 4, 6 * ts, 10), "shelf_unit", False))
-    objs.append(MapObject(pygame.Rect(32 * ts, 5 * ts, ts + 8, int(ts * 2.2)), "locker", True))
-    objs.append(MapObject(pygame.Rect(34 * ts, 4 * ts, int(ts * 1.6), int(ts * 1.1)), "radio_set", False))
-    objs.append(MapObject(pygame.Rect(33 * ts, 8 * ts + 6, int(ts * 2.4), int(ts * 1.8)), "medkit_station", False))
-    objs.append(MapObject(pygame.Rect(25 * ts, 12 * ts, 7 * ts, ts + 10), "barrier", True))
-    objs.append(MapObject(pygame.Rect(33 * ts, 13 * ts, 2 * ts, ts // 2 + 4), "debris", False))
+    # --- Supply crates zone (cols 22-26) ---
+    objs.append(MapObject(pygame.Rect(22 * ts, 4 * ts, ts, ts), "crate", True))
+    objs.append(MapObject(pygame.Rect(24 * ts, 4 * ts, ts, ts), "crate", True))
+    objs.append(MapObject(pygame.Rect(23 * ts, 5 * ts + 6, ts, ts - 6), "crate", True))
+    objs.append(MapObject(pygame.Rect(22 * ts, 7 * ts + 4, 4 * ts, 10), "shelf_unit", False))
+    # --- Weapon locker zone (cols 28-30) ---
+    objs.append(MapObject(pygame.Rect(28 * ts, 4 * ts + 4, ts + 8, int(ts * 2.2)), "locker", True))
+    objs.append(MapObject(pygame.Rect(29 * ts + 12, 4 * ts + 4, ts + 8, int(ts * 2.2)), "locker", True))
+    # --- Radio desk zone (cols 32-34) ---
+    objs.append(MapObject(pygame.Rect(32 * ts, 4 * ts, int(ts * 2.0), int(ts * 1.2)), "radio_set", False))
+    # --- Medical station zone (cols 36-39) ---
+    objs.append(MapObject(pygame.Rect(36 * ts, 4 * ts + 6, int(ts * 2.4), int(ts * 1.8)), "medkit_station", False))
+    # --- Workbench zone (cols 22-28, lower) ---
+    objs.append(MapObject(pygame.Rect(22 * ts, 12 * ts, 7 * ts, ts + 10), "barrier", True))
+    # --- Ammo rack zone (cols 13-19) ---
+    objs.append(MapObject(pygame.Rect(14 * ts, 13 * ts, 4 * ts, ts // 2 + 4), "shelf_unit", False))
+    # --- Misc clutter ---
+    objs.append(MapObject(pygame.Rect(36 * ts, 13 * ts, 2 * ts, ts // 2 + 4), "debris", False))
     objs.append(MapObject(pygame.Rect(20 * ts, 14 * ts, 3 * ts, ts // 2 + 6), "barrier", False))
-    objs.append(MapObject(pygame.Rect(36 * ts, 10 * ts, ts - 6, ts // 2), "debris", False))
+    objs.append(MapObject(pygame.Rect(40 * ts, 10 * ts, ts - 6, ts // 2), "debris", False))
     # --- Left quarter: light clutter (does not block navigation) ---
     objs.append(MapObject(pygame.Rect(5 * ts, 9 * ts, 2 * ts + 10, 10), "shelf_unit", False))
     objs.append(MapObject(pygame.Rect(7 * ts, 14 * ts, ts, ts // 2), "debris", False))
@@ -117,6 +123,27 @@ TAB_ITEM_STASH = 2
 TAB_AMMO = 3
 TAB_UPGRADES = 4
 TAB_NAMES = ["Loadout", "Weapons", "Items", "Ammo", "Upgrades"]
+
+
+_SHORT_ITEM: dict = {
+    "food": "Food",
+    "water": "Water",
+    "medkit": "Medkit",
+    "scrap": "Scrap",
+    "battery": "Battery",
+    "tech_module": "TechMod",
+    "weapon_parts": "WepParts",
+    "ammo_pistol": "Ammo:Pst",
+    "ammo_shotgun": "Ammo:SG",
+    "ammo_smg": "Ammo:SMG",
+    "ammo_rifle": "Ammo:Rfl",
+    "ammo_sniper": "Ammo:Snp",
+    "weapon_pistol": "Gun:Pst",
+    "weapon_shotgun": "Gun:SG",
+    "weapon_smg": "Gun:SMG",
+    "weapon_rifle": "Gun:Rfl",
+    "weapon_sniper": "Gun:Snp",
+}
 
 
 class ChamberScene:
@@ -155,12 +182,13 @@ class ChamberScene:
         # Interaction zones (right = workshop / storage; left = bed + command desk).
         self._bed_rect = pygame.Rect(int(1.5 * ts), int(3.5 * ts), int(3.4 * ts), int(2.6 * ts))
         self._station_desk = pygame.Rect(int(2 * ts), int(7 * ts + 4), int(8 * ts), int(2.8 * ts))
-        self._station_supply = pygame.Rect(int(24.5 * ts), int(3.8 * ts), int(8.5 * ts), int(4.6 * ts))
-        self._station_locker = pygame.Rect(int(30.8 * ts), int(3.6 * ts), int(5 * ts), int(3.8 * ts))
-        self._station_radio = pygame.Rect(int(33.8 * ts), int(3.8 * ts), int(4.6 * ts), int(2.6 * ts))
-        self._station_medical = pygame.Rect(int(32.8 * ts), int(7.6 * ts), int(5.8 * ts), int(3.6 * ts))
-        self._station_workbench = pygame.Rect(int(23.8 * ts), int(11.4 * ts), int(9 * ts), int(2.9 * ts))
-        self._station_ammo = pygame.Rect(int(13 * ts), int(12.8 * ts), int(7 * ts), int(2.8 * ts))
+        # Each zone is spaced 6+ tiles apart: supply(22-26), locker(27-31), radio(31-35), medical(35-40)
+        self._station_supply = pygame.Rect(int(21 * ts), int(3.5 * ts), int(5 * ts), int(4.5 * ts))
+        self._station_locker = pygame.Rect(int(27 * ts), int(3.5 * ts), int(4 * ts), int(4.5 * ts))
+        self._station_radio = pygame.Rect(int(31 * ts), int(3.5 * ts), int(4 * ts), int(3.5 * ts))
+        self._station_medical = pygame.Rect(int(35 * ts), int(3.5 * ts), int(5 * ts), int(4.5 * ts))
+        self._station_workbench = pygame.Rect(int(21 * ts), int(11.4 * ts), int(9 * ts), int(2.9 * ts))
+        self._station_ammo = pygame.Rect(int(12 * ts), int(12.4 * ts), int(8 * ts), int(3.2 * ts))
         door_x = (self.tile_map.cols // 2 - 2) * ts
         self._exit_rect = pygame.Rect(door_x, (self.tile_map.rows - 2) * ts, ts * 5, ts * 2)
         self._exit_trigger = self._exit_rect.inflate(48, 88).move(0, -40)
@@ -756,6 +784,81 @@ class ChamberScene:
         et = self.font_small.render("Expedition door — stand in zone (south)", True, (190, 245, 210))
         self.screen.blit(et, (ex, ey - 20))
 
+        self._draw_station_sprites(cam)
+
+    def _draw_station_sprites(self, cam) -> None:
+        """Draw simple icon graphics inside each station zone so they are recognizable at a glance."""
+        def _icon_center(r: pygame.Rect) -> Tuple[int, int]:
+            wx, wy = r.centerx, r.centery
+            return cam.world_to_screen(float(wx), float(wy))
+
+        # ---- Bed (pillows) ----
+        bx, by = _icon_center(self._bed_rect)
+        pygame.draw.rect(self.screen, (100, 120, 160), pygame.Rect(bx - 18, by - 8, 36, 18), border_radius=4)
+        pygame.draw.ellipse(self.screen, (180, 190, 220), pygame.Rect(bx - 14, by - 5, 12, 10))
+        pygame.draw.ellipse(self.screen, (180, 190, 220), pygame.Rect(bx + 2, by - 5, 12, 10))
+        t = self.font_small.render("BED", True, (200, 215, 245))
+        self.screen.blit(t, (bx - t.get_width() // 2, by + 14))
+
+        # ---- Command desk (monitor + keyboard) ----
+        dx, dy = _icon_center(self._station_desk)
+        pygame.draw.rect(self.screen, (50, 60, 80), pygame.Rect(dx - 18, dy - 14, 36, 22), border_radius=3)
+        pygame.draw.rect(self.screen, (80, 200, 120), pygame.Rect(dx - 14, dy - 10, 28, 14))
+        pygame.draw.rect(self.screen, (60, 70, 90), pygame.Rect(dx - 10, dy + 10, 20, 4), border_radius=2)
+        t = self.font_small.render("DESK", True, (200, 220, 175))
+        self.screen.blit(t, (dx - t.get_width() // 2, dy + 20))
+
+        # ---- Supply crates (box with X) ----
+        cx_, cy_ = _icon_center(self._station_supply)
+        pygame.draw.rect(self.screen, (120, 90, 50), pygame.Rect(cx_ - 14, cy_ - 12, 28, 22), border_radius=3)
+        pygame.draw.line(self.screen, (80, 60, 30), (cx_ - 14, cy_ - 12), (cx_ + 14, cy_ + 10), 2)
+        pygame.draw.line(self.screen, (80, 60, 30), (cx_ + 14, cy_ - 12), (cx_ - 14, cy_ + 10), 2)
+        pygame.draw.rect(self.screen, (80, 60, 30), pygame.Rect(cx_ - 14, cy_ - 12, 28, 22), 2, border_radius=3)
+        t = self.font_small.render("ITEMS", True, (160, 200, 255))
+        self.screen.blit(t, (cx_ - t.get_width() // 2, cy_ + 16))
+
+        # ---- Weapon locker (tall rect + vertical line) ----
+        lx, ly = _icon_center(self._station_locker)
+        pygame.draw.rect(self.screen, (60, 70, 85), pygame.Rect(lx - 12, ly - 20, 24, 34), border_radius=3)
+        pygame.draw.line(self.screen, (100, 115, 140), (lx, ly - 20), (lx, ly + 14), 1)
+        pygame.draw.circle(self.screen, (200, 180, 100), (lx + 8, ly - 4), 3)
+        t = self.font_small.render("LOCKER", True, (255, 200, 140))
+        self.screen.blit(t, (lx - t.get_width() // 2, ly + 18))
+
+        # ---- Radio desk (circle = dial + antenna) ----
+        rx_, ry_ = _icon_center(self._station_radio)
+        pygame.draw.rect(self.screen, (35, 45, 60), pygame.Rect(rx_ - 16, ry_ - 8, 32, 18), border_radius=4)
+        pygame.draw.circle(self.screen, (80, 160, 240), (rx_ - 4, ry_ + 1), 6)
+        pygame.draw.circle(self.screen, (30, 40, 55), (rx_ - 4, ry_ + 1), 3)
+        pygame.draw.line(self.screen, (150, 170, 200), (rx_ + 10, ry_ - 8), (rx_ + 14, ry_ - 18), 2)
+        t = self.font_small.render("RADIO", True, (160, 200, 240))
+        self.screen.blit(t, (rx_ - t.get_width() // 2, ry_ + 14))
+
+        # ---- Medical bay (white cross) ----
+        mx_, my_ = _icon_center(self._station_medical)
+        pygame.draw.rect(self.screen, (30, 80, 70), pygame.Rect(mx_ - 16, my_ - 14, 32, 26), border_radius=4)
+        pygame.draw.rect(self.screen, (220, 240, 235), pygame.Rect(mx_ - 3, my_ - 10, 6, 18))
+        pygame.draw.rect(self.screen, (220, 240, 235), pygame.Rect(mx_ - 10, my_ - 3, 20, 6))
+        t = self.font_small.render("MED BAY", True, (120, 220, 190))
+        self.screen.blit(t, (mx_ - t.get_width() // 2, my_ + 16))
+
+        # ---- Workbench (wrench silhouette) ----
+        wx_, wy_ = _icon_center(self._station_workbench)
+        pygame.draw.rect(self.screen, (70, 55, 35), pygame.Rect(wx_ - 20, wy_ - 8, 40, 14), border_radius=3)
+        pygame.draw.line(self.screen, (200, 160, 80), (wx_ - 12, wy_ - 6), (wx_ + 12, wy_ + 6), 3)
+        pygame.draw.line(self.screen, (200, 160, 80), (wx_ - 12, wy_ + 6), (wx_ + 12, wy_ - 6), 3)
+        t = self.font_small.render("WORKBENCH", True, (210, 170, 120))
+        self.screen.blit(t, (wx_ - t.get_width() // 2, wy_ + 12))
+
+        # ---- Ammo rack (bullet shapes) ----
+        ax_, ay_ = _icon_center(self._station_ammo)
+        for i, col in enumerate([(200, 200, 120), (180, 180, 100), (220, 210, 130)]):
+            bx2 = ax_ - 10 + i * 10
+            pygame.draw.rect(self.screen, col, pygame.Rect(bx2, ay_ - 12, 6, 16), border_radius=2)
+            pygame.draw.ellipse(self.screen, (240, 230, 160), pygame.Rect(bx2, ay_ - 14, 6, 6))
+        t = self.font_small.render("AMMO", True, (230, 220, 160))
+        self.screen.blit(t, (ax_ - t.get_width() // 2, ay_ + 10))
+
     def _draw_station_popup(self) -> None:
         if self._station_popup is None:
             return
@@ -775,27 +878,53 @@ class ChamberScene:
             y += 22
 
     def _draw_status_hud(self) -> None:
-        """Compact strip: bottom-left so the right-side workshop stays visible."""
+        """Compact bottom-left panel: HP/hunger/thirst bars + loadout line."""
         sw, sh = self.screen.get_width(), self.screen.get_height()
-        hud_lines = [
-            f"Chamber  |  HP {self.player.health}/{effective_max_health(self.save.chamber_upgrades)}  "
-            f"Hunger {self.survival.hunger:.0f}  Thirst {self.survival.thirst:.0f}",
-            f"Loadout: {self._loadout_summary()}",
-            "E: stations (desk / crates / locker / bench / med / radio / rack) · Q R F · TAB in terminal",
-            "Stash & locker contents are permanent. South green zone = expedition.",
+        pad = 10
+        bar_w, bar_h = 130, 10
+        label_w = 38
+        panel_w = label_w + bar_w + 60  # label + bar + value text
+        line_h = 20
+        max_hp = effective_max_health(self.save.chamber_upgrades)
+
+        bars = [
+            ("HP",    self.player.health / max(1, max_hp),  (200, 70, 85),  f"{self.player.health}/{max_hp}"),
+            ("Food",  self.survival.hunger / 100.0,          (190, 130, 70), f"{self.survival.hunger:.0f}"),
+            ("Water", self.survival.thirst / 100.0,          (70, 130, 200), f"{self.survival.thirst:.0f}"),
         ]
-        pad = 8
-        line_h = 18
-        w = min(sw - 16, max(self.font_small.size(line)[0] for line in hud_lines) + pad * 2)
-        h = len(hud_lines) * line_h + pad * 2
-        bg = pygame.Surface((w, h), pygame.SRCALPHA)
+
+        loadout_txt = f"Loadout: {self._loadout_summary()}"
+        hint_txt = "E:stații  ·  Sud=ieșire  ·  ESC=meniu"
+        extra_lines = [loadout_txt, hint_txt]
+
+        panel_h = pad * 2 + len(bars) * line_h + 6 + len(extra_lines) * 16
+        x0, y0 = 8, sh - panel_h - 8
+
+        bg = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
         bg.fill((8, 10, 16, 215))
-        x0, y0 = 8, sh - h - 10
+        pygame.draw.rect(bg, (55, 65, 85), bg.get_rect(), 1, border_radius=5)
         self.screen.blit(bg, (x0, y0))
+
         y = y0 + pad
-        for line in hud_lines:
-            self.screen.blit(self.font_small.render(line, True, (225, 230, 245)), (x0 + pad, y))
+        for label, fill, color, val_text in bars:
+            lbl = self.font_small.render(label, True, (170, 180, 200))
+            self.screen.blit(lbl, (x0 + pad, y))
+            bx = x0 + pad + label_w
+            bar_rect = pygame.Rect(bx, y + 1, bar_w, bar_h)
+            pygame.draw.rect(self.screen, (28, 30, 38), bar_rect, border_radius=3)
+            pygame.draw.rect(self.screen, (12, 14, 18), bar_rect, 1, border_radius=3)
+            inner_w = max(0, int(bar_w * max(0.0, min(1.0, fill))))
+            if inner_w > 0:
+                pygame.draw.rect(self.screen, color, pygame.Rect(bx, y + 1, inner_w, bar_h), border_radius=3)
+            vt = self.font_small.render(val_text, True, (215, 220, 235))
+            self.screen.blit(vt, (bx + bar_w + 6, y - 1))
             y += line_h
+
+        y += 4
+        for txt in extra_lines:
+            t = self.font_small.render(txt, True, (160, 170, 195))
+            self.screen.blit(t, (x0 + pad, y))
+            y += 16
 
     def _loadout_summary(self) -> str:
         by_slot = self.player.weapons_by_slot()
@@ -811,7 +940,7 @@ class ChamberScene:
 
     def _draw_terminal(self) -> None:
         sw, sh = self.screen.get_width(), self.screen.get_height()
-        panel_w, panel_h = 760, 460
+        panel_w, panel_h = 920, 630
         x0 = (sw - panel_w) // 2
         y0 = (sh - panel_h) // 2
         panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
@@ -893,21 +1022,27 @@ class ChamberScene:
         y += 28
         self.screen.blit(self.font.render("BACKPACK", True, (255, 220, 160) if not self._stash_mode else (160, 170, 190)), (x, y))
         self._draw_inventory_strip(x, y + 30, self.backpack, cursor=(self._item_cursor if not self._stash_mode else -1))
-        ys = y + 30 + 4 * 22 + 20
+        bp_rows = math.ceil(len(self.backpack.slots) / 6)
+        ys = y + 30 + bp_rows * 22 + 20
         self.screen.blit(self.font.render("CHAMBER STASH (permanent)", True, (160, 220, 255) if self._stash_mode else (160, 170, 190)), (x, ys))
         self._draw_inventory_strip(x, ys + 30, self.stash, cursor=(self._item_cursor if self._stash_mode else -1))
 
     def _draw_inventory_strip(self, x: int, y: int, inv: Inventory, cursor: int) -> None:
-        # 12 slots per row; up to 32 slots → 3 rows.
-        per_row = 12
+        per_row = 6
+        col_w = 148
+        row_h = 22
         for i, cell in enumerate(inv.slots):
             col = i % per_row
             row = i // per_row
-            cx = x + col * 60
-            cy = y + row * 22
+            cx = x + col * col_w
+            cy = y + row * row_h
             color = (255, 235, 140) if i == cursor else (200, 205, 220)
-            text = "—" if not cell else f"{cell[0][:6]}x{cell[1]}"
-            self.screen.blit(self.font_small.render(f"{i:>2}:{text}", True, color), (cx, cy))
+            if not cell:
+                text = f"{i:>2}:—"
+            else:
+                name = _SHORT_ITEM.get(cell[0], cell[0][:8])
+                text = f"{i:>2}:{name} x{cell[1]}"
+            self.screen.blit(self.font_small.render(text, True, color), (cx, cy))
 
     def _draw_ammo_tab(self, x: int, y: int) -> None:
         intro = "Top up loaded ammo from the stash. ENTER=top up half mag, A=fill, SHIFT=deposit carried."

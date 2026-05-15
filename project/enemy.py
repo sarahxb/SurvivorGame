@@ -62,6 +62,8 @@ class Enemy:
         self._wander_target = pygame.math.Vector2(x + random.uniform(-120, 120), y + random.uniform(-120, 120))
         self._hit_flash = 0.0  # seconds — white flash when damaged
         self._attack_anim = 0.0
+        self._stuck_timer = 0.0
+        self._last_pos = pygame.math.Vector2(x, y)
 
     @property
     def alive(self) -> bool:
@@ -134,21 +136,38 @@ class Enemy:
         else:
             move_and_slide_world(self.rect, vel, tile_map)
 
+        # Stuck detection: if barely moved in 0.7s, force a new random wander target.
+        cur_pos = pygame.math.Vector2(self.rect.centerx, self.rect.centery)
+        if (cur_pos - self._last_pos).length_squared() < 4.0:
+            self._stuck_timer += dt
+            if self._stuck_timer >= 0.7:
+                self._stuck_timer = 0.0
+                angle = random.uniform(0, math.tau)
+                self._wander_target = cur_pos + pygame.math.Vector2(
+                    math.cos(angle) * 160, math.sin(angle) * 160
+                )
+                self._wander_timer = random.uniform(0.5, 1.2)
+        else:
+            self._stuck_timer = 0.0
+        self._last_pos = cur_pos
+
     def _steer_avoid(self, desired: pygame.math.Vector2, tile_map: "TileMap") -> pygame.math.Vector2:
-        """If forward tile is blocked, try ±35°."""
+        """Try progressively wider angles until a clear direction is found."""
         if desired.length_squared() < 1e-6:
             return desired
         ts = tile_map.tile_size
         cx, cy = self.rect.centerx, self.rect.centery
         base_ang = math.atan2(desired.y, desired.x)
-        for delta in (0.0, -0.55, 0.55, -1.1, 1.1):
+        probe = ts * 1.3
+        for delta in (0.0, -0.52, 0.52, -1.05, 1.05, -1.57, 1.57, -2.2, 2.2):
             ang = base_ang + delta
-            fx = cx + math.cos(ang) * (ts * 1.2)
-            fy = cy + math.sin(ang) * (ts * 1.2)
-            col, row = int(fx // ts), int(fy // ts)
-            if not tile_map.is_solid_tile(col, row):
+            fx = cx + math.cos(ang) * probe
+            fy = cy + math.sin(ang) * probe
+            if not tile_map.is_solid_tile(int(fx // ts), int(fy // ts)):
                 return pygame.math.Vector2(math.cos(ang), math.sin(ang)) * desired.length()
-        return desired
+        # All directions blocked — add small random nudge to escape corners.
+        ang = base_ang + random.uniform(-math.pi, math.pi)
+        return pygame.math.Vector2(math.cos(ang), math.sin(ang)) * desired.length() * 0.5
 
     def apply_knockback(self, from_x: float, from_y: float, strength: float = 380.0) -> None:
         if not self.hittable:

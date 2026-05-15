@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c ' *)",
+      "Bash(py -c ' *)",
+      "Bash(py -m py_compile ui_hud.py world_scene.py)"
+    ]
+  }
+}

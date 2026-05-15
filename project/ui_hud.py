@@ -120,20 +120,66 @@ def draw_minimap(
 
 
 SUPPLY_LEGEND_ROWS_RO: List[Tuple[str, str]] = [
-    ("food", "Mâncare — merge în rucsac; Q pe hartă"),
-    ("water", "Apă — rucsac; R pe hartă"),
-    ("medkit", "Trusă — rucsac; F pe hartă"),
-    ("ammo_pistol", "Gloanțe pistol — rucsac; folosite cu arma pistol (tasta 1/2/3)"),
-    ("ammo_shotgun", "Cartușe shotgun — rucsac; cu shotgun echipat"),
-    ("ammo_smg", "Muniție SMG — rucsac"),
-    ("ammo_rifle", "Muniție pușcă — rucsac"),
-    ("ammo_sniper", "Muniție lunetă — rucsac"),
-    ("weapon_parts", "Piese armă — crafting / valoare; rucsac"),
-    ("battery", "Baterii — utilități, radio, zone tehnice"),
-    ("scrap", "Fier vechi — materiale; cantități mai mari departe de adăpost"),
-    ("tech_module", "Modul tech rar — aproape doar departe + zone lab/militare"),
-    ("weapon_*", "Arme pe jos — culegi; muniție mică se încarcă direct"),
+    ("food",         "Mâncare (Q)"),
+    ("water",        "Apă (R)"),
+    ("medkit",       "Trusă medicală (F)"),
+    ("ammo_pistol",  "Gloanțe pistol"),
+    ("ammo_shotgun", "Cartușe shotgun"),
+    ("ammo_smg",     "Muniție SMG"),
+    ("ammo_rifle",   "Muniție pușcă"),
+    ("ammo_sniper",  "Muniție lunetă"),
+    ("weapon_parts", "Piese armă"),
+    ("battery",      "Baterii"),
+    ("scrap",        "Fier vechi"),
+    ("tech_module",  "Modul tech rar"),
+    ("weapon_*",     "Arma pe jos (E)"),
 ]
+
+
+_CONTROLS: List[Tuple[str, str]] = [
+    ("W/A/S/D",  "Mișcare"),
+    ("Mouse",    "Țintire  |  Clic stâng = trage"),
+    ("1 / 2 / 3","Schimbă arma (primary / pistol / melee)"),
+    ("X",        "Reîncarcă din rucsac"),
+    ("Q",        "Mănâncă (food din rucsac)"),
+    ("R",        "Bea apă (water din rucsac)"),
+    ("F",        "Folosește medkit"),
+    ("L",        "Arată / ascunde legenda loot"),
+    ("Ușa SUD",  "Stai ~0.5s → intri în Chamber"),
+    ("ESC",      "Salvează și ieși la meniu"),
+]
+
+
+def draw_controls_panel(
+    surface: pygame.Surface,
+    font_small: pygame.font.Font,
+    *,
+    screen_h: int,
+) -> None:
+    """Bottom-left controls reference panel."""
+    pad = 8
+    col_key = 90
+    col_desc = 200
+    line_h = 17
+    panel_w = col_key + col_desc + pad * 2
+    panel_h = pad * 2 + len(_CONTROLS) * line_h + 16
+
+    x = pad
+    y = screen_h - panel_h - pad
+
+    bg = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+    bg.fill((8, 10, 16, 200))
+    pygame.draw.rect(bg, (60, 70, 90), bg.get_rect(), 1, border_radius=5)
+    surface.blit(bg, (x, y))
+
+    header = font_small.render("CONTROALE", True, (160, 170, 200))
+    surface.blit(header, (x + pad, y + pad))
+    yy = y + pad + 16
+
+    for key, desc in _CONTROLS:
+        draw_outlined_text(surface, font_small, key, (x + pad, yy), color=(255, 220, 120))
+        draw_outlined_text(surface, font_small, desc, (x + pad + col_key, yy), color=(190, 200, 220))
+        yy += line_h
 
 
 def draw_supply_legend_dropdown(
@@ -184,7 +230,7 @@ def draw_supply_legend_dropdown(
     draw_outlined_text(
         surf,
         font_small,
-        "Ammo în rucsac nu schimbă cifra 'Ammo' sus decât pt. arma curentă.",
+        "X = reload din rucsac in arma activa",
         (6, yy),
         color=(255, 210, 140),
     )
@@ -236,9 +282,10 @@ def draw_survival_hud(
         draw_outlined_text(surface, font_small, hint, (x0, y0), color=(180, 190, 210))
 
     # weapon panel top-right — paints red when the current weapon is run loot.
-    weapon_panel_w = 248
+    WEAPON_PANEL_W = 300
     extra_h = 22 if backpack_supplies_summary else 0
-    pr = pygame.Rect(screen_w - weapon_panel_w - 8, pad, weapon_panel_w, 60 + extra_h)
+    run_loot_h = 20 if current_is_run_loot else 0
+    pr = pygame.Rect(screen_w - WEAPON_PANEL_W - 8, pad, WEAPON_PANEL_W, 48 + run_loot_h + extra_h)
     p = pygame.Surface((pr.w, pr.h), pygame.SRCALPHA)
     if current_is_run_loot:
         p.fill((40, 12, 14, 220))
@@ -247,44 +294,37 @@ def draw_survival_hud(
         p.fill((12, 14, 22, 210))
         pygame.draw.rect(p, (70, 78, 95), p.get_rect(), 1, border_radius=6)
     surface.blit(p, pr.topleft)
-    draw_outlined_text(
-        surface,
-        font,
-        weapon_name,
-        (pr.x + 10, pr.y + 6),
-        color=((255, 210, 200) if current_is_run_loot else (220, 230, 250)),
-    )
+    # Truncate weapon name to fit in panel
+    wname_surf = font.render(weapon_name, True, (255, 210, 200) if current_is_run_loot else (220, 230, 250))
+    max_w = pr.w - 16
+    if wname_surf.get_width() > max_w:
+        wname_surf = pygame.transform.scale(wname_surf, (max_w, wname_surf.get_height()))
+    surface.blit(wname_surf, (pr.x + 8, pr.y + 6))
+    row_y = pr.y + 6 + wname_surf.get_height() + 2
     if current_is_run_loot:
-        draw_outlined_text(
-            surface,
-            font_small,
-            "RUN LOOT — lost on death",
-            (pr.x + 10, pr.y + 34),
-            color=(255, 200, 200),
-        )
+        warn_surf = font_small.render("[!] nesalvat — risc moarte", True, (255, 160, 140))
+        if warn_surf.get_width() > max_w:
+            warn_surf = pygame.transform.scale(warn_surf, (max_w, warn_surf.get_height()))
+        surface.blit(warn_surf, (pr.x + 8, row_y))
+        row_y += 20
     if backpack_supplies_summary:
-        draw_outlined_text(
-            surface,
-            font_small,
-            f"Rucsac: {backpack_supplies_summary}",
-            (pr.x + 8, pr.bottom - 18),
-            color=(160, 210, 255),
-        )
+        bp_surf = font_small.render(f"Rucsac: {backpack_supplies_summary}", True, (160, 210, 255))
+        if bp_surf.get_width() > max_w:
+            bp_surf = pygame.transform.scale(bp_surf, (max_w, bp_surf.get_height()))
+        surface.blit(bp_surf, (pr.x + 8, row_y))
 
-    # Bottom-center "at risk" warning: number of weapons/items that would be
-    # lost if the player died right now.
+    # Top-center "at risk" warning: number of weapons/items that would be lost.
     run_weapons_list = list(run_loot_weapons or [])
     if run_weapons_list or run_loot_items > 0:
-        line = (
-            f"AT RISK: {len(run_weapons_list)} weapon(s), {run_loot_items} item(s) — "
-            "return to Chamber to store"
-        )
+        w_part = f"{len(run_weapons_list)} arma" if len(run_weapons_list) == 1 else f"{len(run_weapons_list)} arme"
+        i_part = f", {run_loot_items} obiecte" if run_loot_items > 0 else ""
+        line = f"[!] {w_part}{i_part} nesalvate — intoarce-te in Chamber"
         t = font_small.render(line, True, (255, 210, 130))
         bg = pygame.Surface((t.get_width() + 16, t.get_height() + 6), pygame.SRCALPHA)
         bg.fill((30, 18, 8, 200))
         pygame.draw.rect(bg, (210, 150, 80), bg.get_rect(), 1, border_radius=4)
         bx = (screen_w - bg.get_width()) // 2
         by = pad
-        surface.blit(bg, (bx, by + 0))
+        surface.blit(bg, (bx, by))
         surface.blit(t, (bx + 8, by + 3))
     return pr.bottom

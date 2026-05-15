@@ -195,7 +195,7 @@ def _table_basic(zone_kind: str) -> List[LootEntry]:
     food = (ItemId.FOOD.value, 1.0, 1, 3)
     water = (ItemId.WATER.value, 1.0, 1, 3)
     medkit_low = (ItemId.MEDKIT.value, 0.22, 1, 1)
-    pistol_ammo_scarce = (ItemId.AMMO_PISTOL.value, 0.55, 3, 8)
+    pistol_ammo_scarce = (ItemId.AMMO_PISTOL.value, 0.78, 6, 14)
     scrap = (ItemId.SCRAP.value, 0.35, 1, 4)
     parts = (ItemId.WEAPON_PARTS.value, 0.2, 1, 2)
     battery = (ItemId.BATTERY.value, 0.15, 1, 1)

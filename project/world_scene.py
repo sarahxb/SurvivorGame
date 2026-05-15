@@ -43,7 +43,7 @@ from chamber_progression import (
 )
 from sprite_atlas import SpriteAtlas
 from survival_system import SurvivalState
-from ui_hud import draw_minimap, draw_outlined_text, draw_supply_legend_dropdown, draw_survival_hud
+from ui_hud import draw_controls_panel, draw_minimap, draw_outlined_text, draw_supply_legend_dropdown, draw_survival_hud
 from weapons import (
     LOOT_ITEM_TO_WEAPON_ID,
     WEAPON_CATALOG,
@@ -159,6 +159,8 @@ class WorldScene:
         self.particles = ParticleSystem()
         self.blood_decals: List[BloodDecal] = []
         self.lighting = LightingOverlay(SCREEN_W, SCREEN_H)
+        self._damage_flash: float = 0.0
+        self._damage_vignette: pygame.Surface = self._build_damage_vignette()
         self.backpack = Inventory.from_list(
             save.backpack, max_slots=expedition_backpack_slots(save.chamber_upgrades)
         )
@@ -355,6 +357,50 @@ class WorldScene:
             self.enemies.append(Enemy(x, y, zt, wave_scale=scale))
             return
 
+    @staticmethod
+    def _build_damage_vignette() -> pygame.Surface:
+        # Non-SRCALPHA surface so set_alpha() works at draw time.
+        # Gradient is encoded in the red channel; center is colorkey (transparent).
+        surf = pygame.Surface((SCREEN_W, SCREEN_H))
+        TRANSPARENT = (0, 0, 0)
+        surf.fill(TRANSPARENT)
+        surf.set_colorkey(TRANSPARENT)
+        border = 110
+        for i in range(border, 0, -1):
+            t = (i / border) ** 1.4
+            red = int(230 * t)
+            if red < 4:
+                continue  # too close to colorkey, skip
+            inset = border - i
+            pygame.draw.rect(
+                surf, (red, 0, 0),
+                pygame.Rect(inset, inset, SCREEN_W - inset * 2, SCREEN_H - inset * 2),
+                1,
+            )
+        return surf
+
+    def _reload_from_backpack(self) -> None:
+        w = self.player.weapon
+        if not w.uses_ammo:
+            self._toast_pickup("Arma melee nu are nevoie de muniție.")
+            return
+        ammo_item = WEAPON_ID_TO_AMMO_ITEM.get(w.id, "")
+        if not ammo_item:
+            return
+        current = self.player.ammo.get(w.id, 0)
+        needed = w.ammo_max - current
+        if needed <= 0:
+            self._toast_pickup(f"{w.name}: muniție plină ({current}/{w.ammo_max}).")
+            return
+        available = self.backpack.count_item(ammo_item)
+        if available <= 0:
+            self._toast_pickup(f"Nu ai {ammo_item} în rucsac.")
+            return
+        transfer = min(needed, available)
+        self.backpack.remove(ammo_item, transfer)
+        self.player.ammo[w.id] = current + transfer
+        self._toast_pickup(f"Reîncărcat {w.name}: +{transfer} → {current + transfer}/{w.ammo_max}.")
+
     def _fire_weapon(self, mouse_world: Tuple[int, int]) -> None:
         w = self.player.weapon
         mx, my = mouse_world
@@ -524,8 +570,7 @@ class WorldScene:
                     self.running = False
                 if event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
                     idx = {pygame.K_1: 0, pygame.K_2: 1, pygame.K_3: 2}[event.key]
-                    if idx < len(self.player.weapons):
-                        self.player.set_weapon_slot(idx)
+                    self.player.set_weapon_slot(idx)
                 if event.key == pygame.K_q:
                     if self.backpack.remove(ItemId.FOOD.value, 1) >= 1:
                         self.survival.eat(36)
@@ -536,6 +581,8 @@ class WorldScene:
                     if self.backpack.remove(ItemId.MEDKIT.value, 1) >= 1:
                         mx = effective_max_health(self.save.chamber_upgrades)
                         self.player.health = min(mx, self.player.health + 36)
+                if event.key == pygame.K_x:
+                    self._reload_from_backpack()
                 if event.key == pygame.K_l:
                     self._supply_legend_open = not self._supply_legend_open
             elif event.type == pygame.MOUSEBUTTONDOWN:
@@ -606,7 +653,10 @@ class WorldScene:
         tm = thirst_drain_multiplier(self.save.chamber_upgrades)
         hp_pen, slow = self.survival.update(dt, in_safe_zone=False, hunger_mult=hm, thirst_mult=tm)
         if hp_pen > 0:
+            prev_hp = self.player.health
             self.player.health = max(0, int(self.player.health - hp_pen * dt))
+            if self.player.health < prev_hp:
+                self._damage_flash = max(self._damage_flash, 0.35)
         self.player.speed_multiplier = max(0.45, 1.0 - slow)
 
         if self.player.alive:
@@ -716,12 +766,14 @@ class WorldScene:
                     if dmg:
                         self.player.take_damage(dmg)
                         self.player.apply_knockback(e.rect.centerx, e.rect.centery)
+                        self._damage_flash = max(self._damage_flash, 0.55)
 
         for b in self.bullets:
             if b.alive and b.should_emit_trail(dt):
                 c = b.center
                 self.particles.bullet_trail(c.x, c.y, b.vx, b.vy)
 
+        self._damage_flash = max(0.0, self._damage_flash - dt * 1.8)
         self.particles.update(dt)
         self.bullets = [b for b in self.bullets if b.alive]
         self.enemies = [e for e in self.enemies if e.state != ZombieState.DEAD]
@@ -811,17 +863,18 @@ class WorldScene:
             zombie_count=alive_z,
             fps=fps,
             screen_w=SCREEN_W,
-            hint="1/2/3 arme · Q/R/F consumă din rucsac · L legenda provizii (clic pe titlu) · ușă sud ~0.5s = Chamber · ESC meniu",
+            hint="",
             current_is_run_loot=self.player.current_weapon_is_run_loot(),
             run_loot_weapons=run_weapons,
             run_loot_items=run_items,
             backpack_supplies_summary=self._backpack_supplies_summary(),
         )
+        draw_controls_panel(self.screen, self.font_small, screen_h=SCREEN_H)
         self._legend_header_rect = draw_supply_legend_dropdown(
             self.screen,
             self.font_small,
             screen_w=SCREEN_W,
-            panel_w=248,
+            panel_w=300,
             top_y=right_bottom + 4,
             expanded=self._supply_legend_open,
         )
@@ -850,10 +903,22 @@ class WorldScene:
     def _draw_pickup_toasts(self) -> None:
         if not self._pickup_toasts:
             return
-        y = SCREEN_H - 96
-        for msg, _rem in reversed(self._pickup_toasts[-5:]):
-            draw_outlined_text(self.screen, self.font_small, msg, (14, y), color=(255, 248, 210))
-            y -= 22
+        # Draw centered at top, below the at-risk warning banner (which sits at pad=12).
+        line_h = 22
+        msgs = self._pickup_toasts[-5:]
+        total_h = len(msgs) * line_h
+        y = 52  # below the top-center banner area
+        for msg, rem in msgs:
+            alpha = min(255, int(rem / 0.4 * 255)) if rem < 0.4 else 255
+            t = self.font_small.render(msg, True, (255, 248, 210))
+            bg = pygame.Surface((t.get_width() + 14, t.get_height() + 4), pygame.SRCALPHA)
+            bg.fill((10, 12, 20, int(170 * alpha / 255)))
+            bx = (SCREEN_W - bg.get_width()) // 2
+            self.screen.blit(bg, (bx, y))
+            ts = self.font_small.render(msg, True, (255, 248, 210))
+            ts.set_alpha(alpha)
+            self.screen.blit(ts, (bx + 7, y + 2))
+            y += line_h
 
     def draw(self, fps: float) -> None:
         self.screen.fill((12, 14, 20))
@@ -888,6 +953,10 @@ class WorldScene:
         mx, my = self._mouse_world()
         aim = math.atan2(my - self.player.rect.centery, mx - self.player.rect.centerx)
         self.lighting.draw(self.screen, ps, aim_angle=aim, flashlight=True)
+        if self._damage_flash > 0.0:
+            t = min(1.0, self._damage_flash / 0.55)
+            self._damage_vignette.set_alpha(int(t * 220))
+            self.screen.blit(self._damage_vignette, (0, 0))
         self._draw_aiming_overlay()
         self._draw_ui(fps)
         self._draw_pickup_toasts()
